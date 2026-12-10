@@ -928,6 +928,7 @@ async function initMaps() {
     drawMap();
     enrichMissingWishlistPhotos();
     enrichMissingWishlistInfo();
+    repairBrokenPhotos();
   } catch (error) {
     console.error(error);
     els.mapStatus.textContent = "지도 초기화 실패";
@@ -1201,67 +1202,28 @@ async function addWishlistToDay(wishlistIndex, dayIndex, visitOrder) {
 
 const brokenPhotoUris = new Set();
 const repairedPlaceIds = new Set();
-let photoRepairTimer = null;
-let photoRepairRunning = false;
-let photoRepairWaits = 0;
 document.addEventListener("error", (event) => {
-  const img = event.target;
-  if (!(img instanceof HTMLImageElement)) return;
-  const uri = img.getAttribute("src") || "";
-  if (!uri.includes("places.googleapis.com") || brokenPhotoUris.has(uri)) return;
+  const uri = event.target instanceof HTMLImageElement ? event.target.getAttribute("src") || "" : "";
+  if (!uri.includes("places.googleapis.com")) return;
   brokenPhotoUris.add(uri);
-  schedulePhotoRepair(400);
+  repairBrokenPhotos();
 }, true);
 
-function schedulePhotoRepair(delay) {
-  clearTimeout(photoRepairTimer);
-  photoRepairTimer = setTimeout(repairBrokenPhotos, delay);
-}
-
 async function repairBrokenPhotos() {
-  if (photoRepairRunning) { schedulePhotoRepair(1000); return; }
-  if (!mapsReady) {
-    if (++photoRepairWaits <= 20) schedulePhotoRepair(1500);
-    return;
+  if (!mapsReady) return;
+  const allPlaces = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
+  const ids = [...new Set(allPlaces().filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri) && !repairedPlaceIds.has(place.placeId)).map((place) => place.placeId))];
+  if (!ids.length) return;
+  ids.forEach((id) => repairedPlaceIds.add(id));
+  const { Place } = await google.maps.importLibrary("places");
+  for (const id of ids) {
+    const place = new Place({ id });
+    try { await place.fetchFields({ fields: ["photos"] }); } catch { continue; }
+    const next = place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "";
+    allPlaces().forEach((item) => { if (item.placeId === id && brokenPhotoUris.has(item.photoUri)) item.photoUri = next; });
   }
-  const places = [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
-  const targets = places.filter((place) => place.placeId && place.photoUri &&
-    brokenPhotoUris.has(place.photoUri) && !repairedPlaceIds.has(place.placeId));
-  if (!targets.length) return;
-  photoRepairRunning = true;
-  const startUris = new Map();
-  targets.forEach((place) => {
-    if (!startUris.has(place.placeId)) startUris.set(place.placeId, new Set());
-    startUris.get(place.placeId).add(place.photoUri);
-  });
-  const withTimeout = (promise) => Promise.race([promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("시간 초과")), 10000))]);
-  try {
-    const { Place } = await withTimeout(google.maps.importLibrary("places"));
-    const fresh = new Map();
-    for (const placeId of startUris.keys()) {
-      repairedPlaceIds.add(placeId);
-      try {
-        const place = new Place({ id: placeId });
-        await withTimeout(place.fetchFields({ fields: ["photos"] }));
-        fresh.set(placeId, place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "");
-      } catch (error) {
-        console.info("사진 다시 받기 실패", error?.message || "");
-      }
-    }
-    let changed = false;
-    const latest = [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
-    latest.forEach((place) => {
-      if (!fresh.has(place.placeId) || !startUris.get(place.placeId)?.has(place.photoUri)) return;
-      const next = fresh.get(place.placeId);
-      if (place.photoUri !== next) { place.photoUri = next; changed = true; }
-    });
-    if (changed) { saveState(); render(); }
-  } catch (error) {
-    console.info("사진 복구용 지도 라이브러리 로드 실패", error?.message || "");
-  } finally {
-    photoRepairRunning = false;
-  }
+  saveState();
+  render();
 }
 
 function addWishlistAlternative(wishlistIndex, stopIndex) {
@@ -1347,32 +1309,12 @@ async function computeRoute(origin, destination, travelMode) {
 
 async function computeTransitRoute(origin, destination) {
   if (straightDistance(origin.location, destination.location) < 80) return null;
-  const timing = getTransitTiming(origin, destination);
-  if (supabase) {
-    try {
-      const payload = {
-        origin: origin.location,
-        destination: destination.location,
-        ...(timing.arrivalTime ? { arrivalTime: timing.arrivalTime.toISOString() } : {}),
-        ...(timing.departureTime ? { departureTime: timing.departureTime.toISOString() } : {}),
-      };
-      const { data, error } = await supabase.functions.invoke("namba-transit-route", { body: payload });
-      if (error) throw error;
-      if (data?.route?.seconds && data.route?.journeySteps?.some((step) => step.type === "TRANSIT")) return data.route;
-    } catch (error) {
-      console.info("서버 대중교통 조회 실패, 브라우저 경로로 재조회", error?.message || "");
-    }
-  }
-  return computeBrowserTransitRoute(origin, destination, timing);
-}
-
-async function computeBrowserTransitRoute(origin, destination, timing) {
   const { Route } = await google.maps.importLibrary("routes");
   const { routes } = await Route.computeRoutes({
     origin: origin.location,
     destination: destination.location,
     travelMode: "TRANSIT",
-    ...timing,
+    ...getTransitTiming(origin, destination),
     computeAlternativeRoutes: true,
     transitPreference: {
       allowedTransitModes: ["BUS", "SUBWAY", "TRAIN", "LIGHT_RAIL", "RAIL"],
@@ -1597,10 +1539,10 @@ function render() {
       }
       clock = manualTimeToTimeline(stop.customStart || "12:00", clock);
       clockKnown = true;
-      html += `<article class="stop-card custom-stop reorderable" data-index="${index}" data-reorder-index="${index}" draggable="false">
+      html += `<article class="stop-card custom-stop" data-index="${index}">
         <div class="stop-order"><span class="stop-number">${index}</span><button class="stop-move-button" data-action="move" data-index="${index}">수정</button></div>
         <div class="stop-copy"><strong>${escapeHtml(stop.name || "커스텀 일정")}</strong><small>${escapeHtml(stop.customStart || "--:--")}–${escapeHtml(stop.customEnd || "--:--")} · 시작: ${escapeHtml(stop.startPlaceName || "이전 일정 장소")}</small><small>종료: ${escapeHtml(stop.endPlaceName || "설정 필요")}</small>${stop.note ? `<small>${escapeHtml(stop.note)}</small>` : ""}</div>
-        <div class="stop-actions"><span class="drag-handle" aria-label="순서 변경" title="끌어서 순서 변경">⠿</span><button class="custom-edit-button" data-action="custom-edit" data-index="${index}">수정</button><button class="remove-button" data-action="remove" data-index="${index}" aria-label="삭제">×</button></div>
+        <div class="stop-actions"><button class="custom-edit-button" data-action="custom-edit" data-index="${index}">수정</button><button class="remove-button" data-action="remove" data-index="${index}" aria-label="삭제">×</button></div>
       </article>`;
       clock = manualTimeToTimeline(stop.customEnd || stop.customStart || "12:00", clock);
       return;
@@ -1659,7 +1601,7 @@ function render() {
       }).join("")}
       <button class="alternative-add-button" data-action="alternative-add" data-index="${index}">+ 후보 추가</button>
     </div>` : "";
-    html += `<article class="stop-card ${showPlaceDetails ? "enriched" : ""} ${isRouteHotel ? "hotel" : ""} ${stop.isFixed ? "fixed" : "reorderable"}" data-index="${index}" ${stop.isFixed ? "" : `data-reorder-index="${index}" draggable="false"`}>
+    html += `<article class="stop-card ${showPlaceDetails ? "enriched" : ""} ${isRouteHotel ? "hotel" : ""} ${stop.isFixed ? "fixed" : ""}" data-index="${index}">
       <div class="stop-order"><span class="stop-number">${stop.fixedRole?.startsWith("airport") ? "✈" : isRouteHotel ? "⌂" : alternatives.length ? `${index}-1` : index}</span>${stop.isFixed || isReturn ? "" : `<button class="stop-move-button" data-action="edit-stop" data-index="${index}">수정</button>`}</div>
       ${showPlaceDetails ? (stop.photoUri ? `<img class="stop-photo" src="${escapeHtml(stop.photoUri)}" alt="" loading="lazy" />` : `<div class="stop-photo placeholder ${isRouteHotel || isReturn ? "hotel-fallback" : ""}" aria-label="${isRouteHotel || isReturn ? "숙소" : "장소"}">${isRouteHotel || isReturn ? "🏠" : escapeHtml((stop.category || "장소").slice(0, 1))}</div>`) : ""}
       <div class="stop-copy">
@@ -1668,7 +1610,6 @@ function render() {
         ${showPlaceDetails ? stopReservation : ""}
       </div>
       <div class="stop-actions">
-        ${stop.isFixed ? "" : `<span class="drag-handle" aria-label="순서 변경" title="끌어서 순서 변경">⠿</span>`}
         <input class="stay-input" data-action="stay" data-index="${index}" type="number" min="0" step="10" value="${stop.stayMinutes || 0}" title="체류시간(분)" aria-label="${escapeHtml(isReturn ? "숙소 복귀" : stop.name)} 체류시간(분)" />
         ${stop.isFixed ? `<span class="lock-badge">🔒</span>` : `<button class="remove-button" data-action="remove" data-index="${index}" aria-label="삭제">×</button>`}
       </div>
@@ -2508,7 +2449,6 @@ function bindItineraryEvents() {
       window.open(googlePlaceUrl(stop), "_blank", "noopener");
     });
   });
-  bindStopReordering();
 }
 
 function moveInsertionBounds(dayIndex, sourceDayIndex = -1, sourceIndex = -1) {
@@ -2566,137 +2506,6 @@ async function moveStopToSchedule(event) {
   saveState();
   render();
   drawMap();
-}
-
-async function swapStops(fromIndex, toIndex) {
-  if (fromIndex === toIndex || state.stops[fromIndex]?.isFixed || state.stops[toIndex]?.isFixed) return;
-  const [movedStop] = state.stops.splice(fromIndex, 1);
-  state.stops.splice(toIndex, 0, movedStop);
-  state.legs = [];
-  await calculateLegs();
-  saveState();
-  render();
-  drawMap();
-}
-
-function bindStopReordering() {
-  const cards = [...els.itinerary.querySelectorAll(".stop-card[data-reorder-index]")];
-  const useNativeDrag = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-  let draggedIndex = null;
-  let touchTargetIndex = null;
-  let longPressTimer = null;
-  let pressStart = null;
-  let lastPointerY = null;
-  let dragHasMoved = false;
-  let autoScrollFrame = null;
-  const clearDragState = () => cards.forEach((card) => card.classList.remove("dragging", "drag-target"));
-  const stopAutoScroll = () => {
-    if (autoScrollFrame) cancelAnimationFrame(autoScrollFrame);
-    autoScrollFrame = null;
-  };
-  const autoScroll = () => {
-    if (draggedIndex === null || lastPointerY === null || !dragHasMoved) return stopAutoScroll();
-    const edge = Math.min(96, Math.max(58, window.innerHeight * .13));
-    let amount = 0;
-    if (lastPointerY < edge) amount = -Math.max(5, Math.round((edge - lastPointerY) / 5));
-    else if (lastPointerY > window.innerHeight - edge) amount = Math.max(5, Math.round((lastPointerY - (window.innerHeight - edge)) / 5));
-    if (amount) {
-      window.scrollBy(0, amount);
-      const target = document.elementFromPoint(window.innerWidth / 2, Math.max(1, Math.min(window.innerHeight - 1, lastPointerY)))?.closest(".stop-card[data-reorder-index]");
-      if (target) {
-        touchTargetIndex = Number(target.dataset.reorderIndex);
-        clearDragState();
-        cards.find((item) => Number(item.dataset.reorderIndex) === draggedIndex)?.classList.add("dragging");
-        target.classList.add("drag-target");
-      }
-    }
-    autoScrollFrame = requestAnimationFrame(autoScroll);
-  };
-  const resetTouchDrag = () => {
-    clearTimeout(longPressTimer);
-    longPressTimer = null;
-    pressStart = null;
-    lastPointerY = null;
-    dragHasMoved = false;
-    draggedIndex = null;
-    touchTargetIndex = null;
-    stopAutoScroll();
-    document.documentElement.classList.remove("stop-reorder-active");
-    cards.forEach((item) => item.querySelector(".drag-handle")?.classList.remove("long-press-ready"));
-    clearDragState();
-  };
-  cards.forEach((card) => {
-    card.draggable = useNativeDrag;
-    card.addEventListener("dragstart", (event) => {
-      if (event.target.closest("input, button, a")) return event.preventDefault();
-      draggedIndex = Number(card.dataset.reorderIndex);
-      card.classList.add("dragging");
-      event.dataTransfer.effectAllowed = "move";
-    });
-    card.addEventListener("dragover", (event) => {
-      if (draggedIndex === null) return;
-      event.preventDefault();
-      clearDragState();
-      card.classList.add("drag-target");
-    });
-    card.addEventListener("drop", async (event) => {
-      event.preventDefault();
-      const fromIndex = draggedIndex;
-      draggedIndex = null;
-      clearDragState();
-      if (fromIndex !== null) await swapStops(fromIndex, Number(card.dataset.reorderIndex));
-    });
-    card.addEventListener("dragend", () => { draggedIndex = null; clearDragState(); });
-    const handle = card.querySelector(".drag-handle");
-    handle?.addEventListener("touchstart", (event) => {
-      if (event.touches.length !== 1) return;
-      const touch = event.touches[0];
-      pressStart = { x: touch.clientX, y: touch.clientY };
-      lastPointerY = touch.clientY;
-      longPressTimer = setTimeout(() => {
-        if (!pressStart) return;
-        draggedIndex = Number(card.dataset.reorderIndex);
-        touchTargetIndex = draggedIndex;
-        handle.classList.add("long-press-ready");
-        card.classList.add("dragging");
-        document.documentElement.classList.add("stop-reorder-active");
-        navigator.vibrate?.(25);
-      }, 480);
-    }, { passive: true });
-    handle?.addEventListener("touchmove", (event) => {
-      if (event.touches.length !== 1 || !pressStart) return;
-      const touch = event.touches[0];
-      lastPointerY = touch.clientY;
-      if (draggedIndex === null) {
-        if (Math.hypot(touch.clientX - pressStart.x, touch.clientY - pressStart.y) > 10) {
-          clearTimeout(longPressTimer);
-          longPressTimer = null;
-          pressStart = null;
-        }
-        return;
-      }
-      event.preventDefault();
-      if (!dragHasMoved && Math.hypot(touch.clientX - pressStart.x, touch.clientY - pressStart.y) > 4) {
-        dragHasMoved = true;
-        autoScroll();
-      }
-      const target = document.elementFromPoint(touch.clientX, touch.clientY)?.closest(".stop-card[data-reorder-index]");
-      if (!target) return;
-      touchTargetIndex = Number(target.dataset.reorderIndex);
-      clearDragState();
-      card.classList.add("dragging");
-      target.classList.add("drag-target");
-    }, { passive: false });
-    const finishTouchDrag = async () => {
-      if (draggedIndex === null) return resetTouchDrag();
-      const fromIndex = draggedIndex;
-      const toIndex = touchTargetIndex;
-      resetTouchDrag();
-      if (toIndex !== null) await swapStops(fromIndex, toIndex);
-    };
-    handle?.addEventListener("touchend", finishTouchDrag, { passive: true });
-    handle?.addEventListener("touchcancel", resetTouchDrag, { passive: true });
-  });
 }
 
 function googlePlaceUrl(place) {

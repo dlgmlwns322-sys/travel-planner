@@ -239,12 +239,6 @@ h1 { font-size: 24px; margin: 0; letter-spacing: -.04em; }
 .stop-meta span { flex: 0 0 auto; }
 .stop-meta .google-map-label { color: #2870c7; font-weight: 700; }
 .stop-actions { display: flex; align-items: center; gap: 5px; }
-.drag-handle { display: grid; width: 30px; height: 34px; place-items: center; border: 1px solid #d5dfda; border-radius: 9px; color: #73817b; background: #f7f9f8; font-size: 20px; line-height: 1; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
-.drag-handle:active { cursor: grabbing; }
-.drag-handle.long-press-ready { color: #fff; border-color: #188362; background: #188362; }
-.stop-reorder-active, .stop-reorder-active body { overscroll-behavior: contain; }
-.stop-card.dragging { opacity: .55; transform: scale(.985); }
-.stop-card.drag-target { border-color: #188362; box-shadow: 0 0 0 3px rgba(24, 131, 98, .14); }
 .stop-alternatives { grid-column: 1 / -1; display: grid; gap: 5px; margin-top: 2px; padding-left: 44px; }
 .stop-alternative { display: grid; grid-template-columns: 32px minmax(0, 1fr) 28px; gap: 6px; align-items: center; padding: 6px 7px; border-radius: 9px; background: #f2f7f5; }
 .stop-alternative > span { color: #18745a; font-size: 10px; font-weight: 900; }
