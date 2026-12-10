@@ -46,6 +46,14 @@ let cloudSaveInFlight = false;
 let realtimeLive = false;
 let lastKnownCloudUpdate = "";
 let lastKnownContentSignature = "";
+let lastCloudSnapshot = "";
+const walkCache = new Map();
+const stationCache = new Map();
+const searchCache = new Map();
+state.days.forEach((day) => day.legs.forEach((leg, index) => {
+  const [origin, next] = [day.stops[index], day.stops[index + 1]];
+  if (leg?.walking && !leg.walking.estimated && next && leg.key === routeLegKey(origin, legDestination(next))) walkCache.set(walkKey(origin, legDestination(next)), Promise.resolve(leg.walking));
+}));
 let cloudReady = false;
 let supabase = null;
 const clientInstanceId = crypto.randomUUID();
@@ -154,8 +162,7 @@ bindEvents();
 updateDayUi();
 render();
 bootGoogleMaps();
-bootSupabase();
-refreshExchangeRate();
+bootSupabase().finally(refreshExchangeRate);
 
 function loadState() {
   try {
@@ -652,6 +659,8 @@ async function openSharedTrip(tripId, silent = false) {
   cloudReady = true;
   lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
+  const loadedPayload = cloudPayload();
+  lastCloudSnapshot = JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
   saveLocalState();
   setActiveDay(state.activeDay);
   render();
@@ -662,6 +671,7 @@ async function openSharedTrip(tripId, silent = false) {
   if (mapsReady && state.stops.length > 1) {
     els.mapStatus.textContent = "저장 장소 표시 완료 · 경로 계산 중";
     calculateLegs().then(() => {
+      saveLocalState();
       render();
       drawMap();
       els.mapStatus.textContent = "경로 계산 완료";
@@ -689,9 +699,31 @@ async function saveToCloud() {
     scheduleCloudSave();
     return;
   }
+  const { rows, plannerData } = cloudPayload();
+  const snapshot = JSON.stringify([state.startTime, rows, plannerData]);
+  if (snapshot === lastCloudSnapshot) return;
   cloudSaveInFlight = true;
-  if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
   setCloudUi("저장 중…", "일정을 클라우드에 반영하고 있습니다.", "공유 링크 복사");
+  const updatedAt = new Date().toISOString();
+  lastKnownCloudUpdate = updatedAt;
+  plannerData.contentSignature = contentHash();
+  plannerData.writerId = clientInstanceId;
+  lastKnownContentSignature = plannerData.contentSignature;
+  const replaceResult = await supabase.rpc("namba_replace_trip_state", {
+    p_trip_id: activeTripId,
+    p_start_time: `${state.startTime}:00`,
+    p_planner_data: plannerData,
+    p_stops: rows,
+    p_updated_at: updatedAt,
+  });
+  if (replaceResult.error) return failCloudSave(replaceResult.error);
+  lastCloudSnapshot = snapshot;
+  cloudSaveInFlight = false;
+  setCloudUi("공유 저장됨", "변경 내용이 일행 화면에 실시간 반영됩니다.", "공유 링크 복사");
+}
+
+function cloudPayload() {
+  if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
   const allStops = state.days.flatMap((day, dayIndex) => day.stops.map((stop, index) => ({ stop, index, dayIndex })));
   allStops.push(...state.wishlist.map((stop, index) => ({ stop, index: 1000000 + index, dayIndex: 0, isWishlist: true })));
   const rows = allStops.map(({ stop, index, dayIndex, isWishlist }) => ({
@@ -724,8 +756,6 @@ async function saveToCloud() {
         alternatives: Array.isArray(stop.alternatives) ? stop.alternatives : [],
       },
   }));
-  const updatedAt = new Date().toISOString();
-  lastKnownCloudUpdate = updatedAt;
   const plannerData = {
     expenses: state.expenses,
     participants: state.participants,
@@ -736,20 +766,8 @@ async function saveToCloud() {
     mapVisibilityInitialized: state.mapVisibilityInitialized,
     dayStartTimes: state.days.map((day) => day.startTime),
     dayCount: state.days.length,
-    contentSignature: contentHash(),
-    writerId: clientInstanceId,
   };
-  lastKnownContentSignature = plannerData.contentSignature;
-  const replaceResult = await supabase.rpc("namba_replace_trip_state", {
-    p_trip_id: activeTripId,
-    p_start_time: `${state.startTime}:00`,
-    p_planner_data: plannerData,
-    p_stops: rows,
-    p_updated_at: updatedAt,
-  });
-  if (replaceResult.error) return failCloudSave(replaceResult.error);
-  cloudSaveInFlight = false;
-  setCloudUi("공유 저장됨", "변경 내용이 일행 화면에 실시간 반영됩니다.", "공유 링크 복사");
+  return { rows, plannerData };
 }
 
 function placeMeta(stop) {
@@ -914,6 +932,7 @@ async function initMaps() {
     els.mapStatus.textContent = "Google Maps · 난바";
     mapsReady = true;
     await calculateLegs();
+    saveLocalState();
     render();
     drawMap();
     enrichMissingWishlistPhotos();
@@ -932,18 +951,21 @@ async function searchPlaces(query) {
     return;
   }
   try {
-    const { Place } = await google.maps.importLibrary("places");
     const center = state.stops[0]?.location || DEFAULT_CENTER;
-    const request = {
-      textQuery: query,
-      fields: ["id", "displayName", "formattedAddress", "location", "primaryType"],
-      locationBias: { center, radius: 3000 },
-      language: "ko",
-      region: "JP",
-      maxResultCount: 8,
-    };
-    const { places } = await Place.searchByText(request);
-    showSearchResults(places || []);
+    const key = `${query}@${center.lat},${center.lng}`;
+    if (!searchCache.has(key)) {
+      const { Place } = await google.maps.importLibrary("places");
+      const { places } = await Place.searchByText({
+        textQuery: query,
+        fields: ["id", "displayName", "formattedAddress", "location", "primaryType"],
+        locationBias: { center, radius: 3000 },
+        language: "ko",
+        region: "JP",
+        maxResultCount: 8,
+      });
+      searchCache.set(key, places || []);
+    }
+    if (query === lastSearchQuery) showSearchResults(searchCache.get(key));
   } catch (error) {
     console.error(error);
     els.searchResults.innerHTML = `<div class="search-result">검색하지 못했습니다. 정확한 장소명을 입력해 주세요.</div>`;
@@ -987,12 +1009,14 @@ function placeDetails(place) {
 }
 
 async function openCandidate(place) {
-  const detailsLoaded = await place.fetchFields({ fields: DETAIL_FIELDS }).then(() => true, () => false);
+  const known = [...state.wishlist, ...state.days.flatMap((day) => day.stops)].find((item) => item.placeId === place.id && item.placeDetailsChecked);
+  const detailsLoaded = known ? true : await place.fetchFields({ fields: DETAIL_FIELDS }).then(() => true, () => false);
   selectedCandidate = {
     ...placeDetails(place),
+    ...(known ? placeMeta(known) : {}),
     name: place.displayName || "장소",
     placeDetailsChecked: detailsLoaded,
-    category: inferCategory(`${lastSearchQuery} ${place.displayName || ""}`, place.primaryType),
+    category: known?.category || inferCategory(`${lastSearchQuery} ${place.displayName || ""}`, place.primaryType),
   };
   els.dialogName.textContent = selectedCandidate.name;
   els.dialogAddress.textContent = selectedCandidate.address;
@@ -1063,19 +1087,24 @@ async function buildDistanceInfo(place) {
     return { region, stationName: station.name, stationMinutes: Math.max(1, Math.ceil((route?.seconds || 0) / 60)) };
   }
 
-  const { Place } = await google.maps.importLibrary("places");
-  const { places } = await Place.searchByText({
-    textQuery: "駅",
-    fields: ["displayName", "location"],
-    locationBias: { center: place.location, radius: 1200 },
-    language: "ko",
-    region: "JP",
-    maxResultCount: 5,
-  });
-  const stations = (places || []).filter((item) => item.location).map((item) => ({
-    name: item.displayName || "가까운 역",
-    location: { lat: item.location.lat(), lng: item.location.lng() },
-  })).sort((a, b) => straightDistance(a.location, place.location) - straightDistance(b.location, place.location));
+  const cell = [place.location.lat, place.location.lng].map((value) => Math.round(value * 200)).join(",");
+  if (!stationCache.has(cell)) {
+    stationCache.set(cell, google.maps.importLibrary("places")
+      .then(({ Place }) => Place.searchByText({
+        textQuery: "駅",
+        fields: ["displayName", "location"],
+        locationBias: { center: place.location, radius: 1200 },
+        language: "ko",
+        region: "JP",
+        maxResultCount: 5,
+      }))
+      .then(({ places }) => (places || []).filter((item) => item.location).map((item) => ({
+        name: item.displayName || "가까운 역",
+        location: { lat: item.location.lat(), lng: item.location.lng() },
+      })))
+      .catch((error) => { stationCache.delete(cell); throw error; }));
+  }
+  const stations = [...await stationCache.get(cell)].sort((a, b) => straightDistance(a.location, place.location) - straightDistance(b.location, place.location));
   const station = stations[0];
   const [stationRoute, hotelInfo] = await Promise.all([
     station ? computeRoute(station, place) : null,
@@ -1098,12 +1127,11 @@ async function hotelDistance(place) {
 
 async function enrichMissingWishlistInfo() {
   const missing = state.wishlist.filter((place) => !place.distanceInfo);
-  for (const place of missing) {
-    place.distanceInfo = await buildDistanceInfo(place).catch(() => null);
-    renderWishlist();
-    renderRouteCandidates();
-  }
-  if (missing.length) saveState();
+  if (!missing.length) return;
+  await Promise.all(missing.map(async (place) => { place.distanceInfo = await buildDistanceInfo(place).catch(() => null); }));
+  renderWishlist();
+  renderRouteCandidates();
+  saveState();
 }
 
 const detailsRequested = new Set();
@@ -1144,8 +1172,6 @@ async function enrichMissingWishlistPhotos() {
         stop.openingHours = savedPlace.openingHours;
         stop.openingHoursChecked = savedPlace.openingHoursChecked;
       });
-      renderWishlist();
-      renderRouteCandidates();
     } catch (error) {
       console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
     }
@@ -1234,7 +1260,6 @@ async function calculateLegs() {
   for (let i = 0; i < stops.length - 1; i++) legs.push(await computeLeg(stops[i], stops[i + 1]));
   if (calculationVersion !== legCalculationVersion) return;
   state.days[dayIndex].legs = legs;
-  saveLocalState();
 }
 
 function legDestination(stop) {
@@ -1270,15 +1295,24 @@ function routeSummary(route) {
   return { meters: route.distanceMeters || 0, seconds: Math.round((route.durationMillis || 0) / 1000), path: toLatLngPath(route.path) };
 }
 
-async function computeRoute(origin, destination) {
-  const { Route } = await google.maps.importLibrary("routes");
-  const { routes } = await Route.computeRoutes({
-    origin: origin.location,
-    destination: destination.location,
-    travelMode: "WALKING",
-    fields: ["path", "distanceMeters", "durationMillis"],
-  });
-  return routes?.[0] ? routeSummary(routes[0]) : null;
+function walkKey(origin, destination) {
+  return `${origin.location.lat},${origin.location.lng}>${destination.location.lat},${destination.location.lng}`;
+}
+
+function computeRoute(origin, destination) {
+  const key = walkKey(origin, destination);
+  if (!walkCache.has(key)) {
+    walkCache.set(key, google.maps.importLibrary("routes")
+      .then(({ Route }) => Route.computeRoutes({
+        origin: origin.location,
+        destination: destination.location,
+        travelMode: "WALKING",
+        fields: ["path", "distanceMeters", "durationMillis"],
+      }))
+      .then(({ routes }) => routes?.[0] ? routeSummary(routes[0]) : null)
+      .catch((error) => { walkCache.delete(key); throw error; }));
+  }
+  return walkCache.get(key);
 }
 
 async function computeTransitRoute(origin, destination) {
