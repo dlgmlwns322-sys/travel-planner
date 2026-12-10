@@ -936,7 +936,7 @@ async function searchPlaces(query) {
     const center = state.stops[0]?.location || DEFAULT_CENTER;
     const request = {
       textQuery: query,
-      fields: ["id", "displayName", "primaryType", ...DETAIL_FIELDS],
+      fields: ["id", "displayName", "formattedAddress", "location", "primaryType"],
       locationBias: { center, radius: 3000 },
       language: "ko",
       region: "JP",
@@ -986,11 +986,12 @@ function placeDetails(place) {
   };
 }
 
-function openCandidate(place) {
+async function openCandidate(place) {
+  const detailsLoaded = await place.fetchFields({ fields: DETAIL_FIELDS }).then(() => true, () => false);
   selectedCandidate = {
     ...placeDetails(place),
     name: place.displayName || "장소",
-    placeDetailsChecked: true,
+    placeDetailsChecked: detailsLoaded,
     category: inferCategory(`${lastSearchQuery} ${place.displayName || ""}`, place.primaryType),
   };
   els.dialogName.textContent = selectedCandidate.name;
@@ -1076,19 +1077,23 @@ async function buildDistanceInfo(place) {
     location: { lat: item.location.lat(), lng: item.location.lng() },
   })).sort((a, b) => straightDistance(a.location, place.location) - straightDistance(b.location, place.location));
   const station = stations[0];
-  const hotel = getHotelStop();
-  const [stationRoute, hotelRoute] = await Promise.all([
+  const [stationRoute, hotelInfo] = await Promise.all([
     station ? computeRoute(station, place) : null,
-    hotel ? computeRoute(hotel, place) : null,
+    hotelDistance(place),
   ]);
   return {
     region,
     stationName: station?.name || "가까운 역",
     stationMinutes: stationRoute ? Math.max(1, Math.ceil(stationRoute.seconds / 60)) : null,
     stationMeters: stationRoute?.meters || null,
-    hotelMinutes: hotelRoute ? Math.max(1, Math.ceil(hotelRoute.seconds / 60)) : null,
-    hotelMeters: hotelRoute?.meters || null,
+    ...hotelInfo,
   };
+}
+
+async function hotelDistance(place) {
+  const hotel = getHotelStop();
+  const route = hotel ? await computeRoute(hotel, place) : null;
+  return { hotelMinutes: route ? Math.max(1, Math.ceil(route.seconds / 60)) : null, hotelMeters: route?.meters || null };
 }
 
 async function enrichMissingWishlistInfo() {
@@ -1101,12 +1106,14 @@ async function enrichMissingWishlistInfo() {
   if (missing.length) saveState();
 }
 
+const detailsRequested = new Set();
+
 async function enrichMissingWishlistPhotos() {
   if (!mapsReady) return;
-  const missing = state.wishlist.filter((place) => !place.placeDetailsChecked);
+  const missing = state.wishlist.filter((place) => !place.placeDetailsChecked && !detailsRequested.has(place.placeId || place.name));
   if (!missing.length) return;
+  missing.forEach((place) => { place.placeDetailsChecked = true; detailsRequested.add(place.placeId || place.name); });
   const { Place } = await google.maps.importLibrary("places");
-  let changed = false;
   for (const savedPlace of missing) {
     try {
       let place;
@@ -1124,8 +1131,6 @@ async function enrichMissingWishlistPhotos() {
         });
         place = result.places?.[0];
       }
-      savedPlace.placeDetailsChecked = true;
-      changed = true;
       if (!place) continue;
       const { photoUri, rating, openingHours, ...rest } = placeDetails(place);
       Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
@@ -1145,10 +1150,8 @@ async function enrichMissingWishlistPhotos() {
       console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
     }
   }
-  if (changed) {
-    saveState();
-    render();
-  }
+  saveState();
+  render();
 }
 
 async function addWishlistToDay(wishlistIndex, dayIndex, visitOrder) {
@@ -1244,9 +1247,10 @@ async function computeLeg(origin, destinationStop) {
   const key = routeLegKey(origin, destination);
   if (legCache.has(key)) return legCache.get(key);
   if (!mapsReady) return null;
-  const walkingResult = await computeRoute(origin, destination).catch((error) => { console.error(error); return null; });
   const estimatedWalking = estimateWalkingRoute(origin, destination);
-  const walking = walkingResult || (estimatedWalking.seconds <= 20 * 60 ? estimatedWalking : null);
+  const tooFarToWalk = estimatedWalking.seconds > 3600;
+  const walkingResult = tooFarToWalk ? null : await computeRoute(origin, destination).catch((error) => { console.error(error); return null; });
+  const walking = walkingResult || (tooFarToWalk || estimatedWalking.seconds <= 20 * 60 ? estimatedWalking : null);
   const transit = walking && walking.seconds <= 20 * 60
     ? null
     : await computeTransitRoute(origin, destination).catch((error) => { console.warn("Transit route unavailable", error); return null; });
@@ -1254,7 +1258,7 @@ async function computeLeg(origin, destinationStop) {
     Math.abs(walking.seconds - transit.seconds) <= 60 &&
     Math.abs((walking.meters || 0) - (transit.meters || 0)) <= 100;
   const leg = { key, walking, transit: sameAsWalking ? null : transit };
-  if (walkingResult || transit) legCache.set(key, leg);
+  if (walkingResult || transit || tooFarToWalk) legCache.set(key, leg);
   return leg;
 }
 
@@ -2303,10 +2307,18 @@ async function saveHotelAndAddReturn(event) {
   const hotel = candidates[Number(els.hotelSelect.value)];
   if (!hotel) return;
   state.selectedHotel = normalizeSelectedHotel(hotel);
-  state.wishlist.forEach((place) => { if (place.distanceInfo?.region === "OSAKA") place.distanceInfo = null; });
+  const osakaPlaces = state.wishlist.filter((place) => place.distanceInfo?.region === "OSAKA");
+  if (!mapsReady) osakaPlaces.forEach((place) => { place.distanceInfo = null; });
   els.hotelDialog.close();
   await addHotelReturn();
-  if (mapsReady) enrichMissingWishlistInfo();
+  if (!mapsReady) return;
+  for (const place of osakaPlaces) {
+    Object.assign(place.distanceInfo, await hotelDistance(place).catch(() => ({ hotelMinutes: null, hotelMeters: null })));
+  }
+  renderWishlist();
+  renderRouteCandidates();
+  saveState();
+  enrichMissingWishlistInfo();
 }
 
 function bindItineraryEvents() {
