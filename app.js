@@ -11,7 +11,6 @@ function storageKey() {
 const state = loadState();
 attachActiveDayAccessors(state);
 const legCache = new Map(state.days.flatMap((day) => day.legs).filter((leg) => leg?.key).map((leg) => [leg.key, leg]));
-let hotelPhotoTried = null;
 let mapsReady = false;
 let cachedStopsRows = null;
 let cachedStopsKey = null;
@@ -668,7 +667,6 @@ async function openSharedTrip(tripId, silent = false) {
   render();
   drawMap();
   enrichMissingWishlistPhotos();
-  enrichHotelPhoto();
   const loadedCount = state.days.reduce((sum, day) => sum + day.stops.length, 0) + state.wishlist.length;
   setCloudUi(silent ? "실시간 동기화됨" : "공유 여행 연결됨", silent ? "일행의 변경 내용을 자동으로 반영했습니다." : `${loadedCount}개 장소를 불러왔습니다. 경로는 뒤에서 계산합니다.`, "공유 링크 복사");
   if (mapsReady && state.stops.length > 1) {
@@ -930,7 +928,6 @@ async function initMaps() {
     drawMap();
     enrichMissingWishlistPhotos();
     enrichMissingWishlistInfo();
-    enrichHotelPhoto();
   } catch (error) {
     console.error(error);
     els.mapStatus.textContent = "지도 초기화 실패";
@@ -1201,24 +1198,6 @@ async function addWishlistToDay(wishlistIndex, dayIndex, visitOrder) {
   drawMap();
 }
 
-async function enrichHotelPhoto() {
-  if (!mapsReady) return;
-  const hotel = getHotelStop();
-  if (!hotel?.placeId || hotel.photoUri || hotelPhotoTried === hotel.placeId) return;
-  hotelPhotoTried = hotel.placeId;
-  try {
-    const { Place } = await google.maps.importLibrary("places");
-    const place = new Place({ id: hotel.placeId });
-    await place.fetchFields({ fields: ["photos"] });
-    const photoUri = place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "";
-    if (!photoUri) return;
-    state.days.flatMap((day) => day.stops).filter((stop) => stop.placeId === hotel.placeId).forEach((stop) => { stop.photoUri = photoUri; });
-    saveState();
-    render();
-  } catch (error) {
-    console.info("숙소 사진 조회 실패", error?.message || "");
-  }
-}
 
 const brokenPhotoUris = new Set();
 const repairedPlaceIds = new Set();
