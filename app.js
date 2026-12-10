@@ -2,7 +2,6 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
-const DEFAULT_PARTICIPANTS = [];
 let activeTripId = new URLSearchParams(location.search).get("trip");
 
 function storageKey() {
@@ -11,10 +10,9 @@ function storageKey() {
 
 const state = loadState();
 attachActiveDayAccessors(state);
-migrateLegacyCustomItems();
+const legCache = new Map(state.days.flatMap((day) => day.legs).filter((leg) => leg?.key).map((leg) => [leg.key, leg]));
+let hotelPhotoTried = null;
 let mapsReady = false;
-// 마지막으로 받은 일정 목록(namba_trip_stops)과 그 버전({tripId, version}, 서버 발급).
-// 일행이 가계부만 고쳤을 때처럼 버전이 같으면 약 240KB 목록을 다시 받지 않는다. (Supabase 월 5GB 한도)
 let cachedStopsRows = null;
 let cachedStopsKey = null;
 let map2d;
@@ -47,7 +45,7 @@ let realtimeVersionTimer;
 let syncToastTimer;
 let cloudSavePending = false;
 let cloudSaveInFlight = false;
-let lastLocalCloudUpdate = "";
+let realtimeLive = false;
 let lastKnownCloudUpdate = "";
 let lastKnownContentSignature = "";
 let cloudReady = false;
@@ -151,13 +149,11 @@ const els = {
   addDayButton: document.querySelector("#addDayButton"),
   previousDay: document.querySelector("#previousDay"),
   nextDay: document.querySelector("#nextDay"),
-  transportButtons: [...document.querySelectorAll(".transport-button")],
 };
 
 els.startTime.value = state.startTime;
 bindEvents();
 updateDayUi();
-updateTransportUi();
 render();
 bootGoogleMaps();
 bootSupabase();
@@ -168,13 +164,10 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved?.days) {
       const days = normalizeDays(saved.days);
-      return { activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), customItems: normalizeCustomItems(saved.customItems, days.length), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), mapVisibilityKeyVersion: Number(saved.mapVisibilityKeyVersion) || 0, travelMode: "AUTO", transportPolicyVersion: 3 };
+      return { activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized) };
     }
-    if (saved) return { activeDay: 0, days: normalizeDays([{ startTime: saved.startTime, stops: saved.stops, legs: saved.legs }]), wishlist: [], expenses: [], participants: normalizeParticipants(), customItems: normalizeCustomItems([]), exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, travelMode: "AUTO", transportPolicyVersion: 2 };
-  } catch {
-    // Fall through to a fresh one-day itinerary.
-  }
-  return { activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: normalizeParticipants(), selectedHotel: null, customItems: normalizeCustomItems([]), exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, travelMode: "AUTO", transportPolicyVersion: 2 };
+  } catch {}
+  return { activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false };
 }
 
 function normalizeSelectedHotel(value) {
@@ -183,73 +176,33 @@ function normalizeSelectedHotel(value) {
 }
 
 function normalizeParticipants(value) {
-  if (!Array.isArray(value)) return [...DEFAULT_PARTICIPANTS];
+  if (!Array.isArray(value)) return [];
   return [...new Set(value.map((name) => String(name || "").trim()).filter((name) => name && name !== "공통"))];
 }
 
 function normalizeBudgets(value = {}, dayCount = 1) {
-  const total = Math.max(0, Number(value.total) || 0);
   const days = Array.from({ length: dayCount + 1 }, (_, index) => Math.max(0, Number(value.days?.[index]) || 0));
-  const manualDays = Array.from({ length: dayCount + 1 }, (_, index) => Array.isArray(value.manualDays) ? Boolean(value.manualDays[index]) : days[index] > 0);
-  const fixedTotal = days.reduce((sum, amount, index) => sum + (manualDays[index] ? amount : 0), 0);
-  const autoIndexes = manualDays.map((manual, index) => manual ? -1 : index).filter((index) => index >= 0);
-  let remainder = Math.max(0, total - fixedTotal);
-  const base = autoIndexes.length ? Math.floor(remainder / autoIndexes.length) : 0;
-  const extra = remainder - base * autoIndexes.length;
-  autoIndexes.forEach((index, position) => {
-    days[index] = base + (position < extra ? 1 : 0);
-  });
   const savedCategories = value.categories && typeof value.categories === "object" ? value.categories : {};
   const categoryOrder = Array.isArray(value.categoryOrder)
     ? [...new Set(value.categoryOrder.map((category) => String(category || "").trim()).filter(Boolean))]
     : Object.keys(savedCategories);
-  return {
-    total,
+  const budgets = {
+    total: Math.max(0, Number(value.total) || 0),
     days,
-    manualDays,
+    manualDays: days.map((amount, index) => Array.isArray(value.manualDays) ? Boolean(value.manualDays[index]) : amount > 0),
     categories: Object.fromEntries(categoryOrder.map((category) => [category, Math.max(0, Number(savedCategories[category]) || 0)])),
     categoryOrder,
   };
-}
-
-function normalizeCustomItems(items, dayCount = 1) {
-  return Array.from({ length: dayCount }, (_, index) => Array.isArray(items?.[index]) ? items[index] : []);
-}
-
-function migrateLegacyCustomItems() {
-  const fallback = state.days.flatMap((day) => day.stops).find((stop) => stop.isHotel && stop.location);
-  state.customItems.forEach((items, dayIndex) => {
-    items.forEach((item) => {
-      const anchor = [...state.days[dayIndex].stops].reverse().find((stop) => stop.location && !stop.isCustom) || fallback;
-      state.days[dayIndex].stops.push({
-        isCustom: true, name: item.title || "커스텀 일정", note: item.note || "",
-        customStart: item.time || "12:00", customEnd: item.time || "12:00",
-        endPlaceName: anchor?.name || "종료 위치 설정 필요",
-        location: anchor?.location ? { ...anchor.location } : { ...DEFAULT_CENTER },
-        placeId: anchor?.placeId || null, googleMapsURI: anchor?.googleMapsURI || "",
-        stayMinutes: 0, isHotel: false, isFixed: false, needsEndPlace: !anchor,
-      });
-    });
-  });
-  state.customItems = normalizeCustomItems([]);
+  distributeDayBudgets(budgets);
+  return budgets;
 }
 
 function normalizeDays(days) {
-  const dayCount = Math.max(1, Array.isArray(days) ? days.length : 0);
-  return Array.from({ length: dayCount }, (_, index) => {
-    const stops = Array.isArray(days[index]?.stops) ? days[index].stops : [];
-    return {
-      startTime: days[index]?.startTime || "10:00",
-      stops: index === 0
-        ? stops.filter((stop, stopIndex) => !isLegacyFirstDayHotel(stop, stopIndex))
-        : stops,
-      legs: Array.isArray(days[index]?.legs) ? days[index].legs : [],
-    };
-  });
-}
-
-function isLegacyFirstDayHotel(stop, stopIndex) {
-  return stopIndex === 0 && stop.isHotel && stop.fixedRole === "hotel";
+  return Array.from({ length: Math.max(1, days.length) }, (_, index) => ({
+    startTime: days[index]?.startTime || "10:00",
+    stops: Array.isArray(days[index]?.stops) ? days[index].stops : [],
+    legs: Array.isArray(days[index]?.legs) ? days[index].legs : [],
+  }));
 }
 
 function attachActiveDayAccessors(target) {
@@ -263,7 +216,7 @@ function attachActiveDayAccessors(target) {
 }
 
 function saveState() {
-  localStorage.setItem(storageKey(), JSON.stringify(state));
+  saveLocalState();
   scheduleCloudSave();
 }
 
@@ -280,17 +233,15 @@ function sharedStateSignature() {
     (stop.alternatives || []).map((place) => [place.placeId || null, place.name || "", place.address || "", place.category || ""]),
   ];
   return JSON.stringify({
-    days: state.days.map((day) => [day.startTime, day.stops.map(stopFields), day.legs.map((leg) => leg?.manualArrivalTime || "")]),
+    days: state.days.map((day) => [day.startTime, day.stops.map(stopFields)]),
     wishlist: state.wishlist.map(stopFields),
     expenses: state.expenses,
     participants: state.participants,
     selectedHotel: state.selectedHotel,
-    customItems: state.customItems,
     exchangeRate: state.exchangeRate,
     budgets: state.budgets,
     mapHiddenKeys: state.mapHiddenKeys,
     mapVisibilityInitialized: state.mapVisibilityInitialized,
-    mapVisibilityKeyVersion: state.mapVisibilityKeyVersion || 2,
   });
 }
 
@@ -313,7 +264,6 @@ function bindEvents() {
   document.querySelector("#cancelMoveStop").addEventListener("click", () => els.moveStopDialog.close());
   els.moveStopDay.addEventListener("change", () => updateMoveStopOrderOptions());
   els.moveStopForm.addEventListener("submit", moveStopToSchedule);
-  els.stopEditTabs.querySelector('[data-stop-edit-tab="PLACE"]').addEventListener("click", () => {});
   els.stopEditTabs.querySelector('[data-stop-edit-tab="MOVE"]').addEventListener("click", () => {
     if (!movingStop) return;
     els.candidateDialog.close();
@@ -325,7 +275,6 @@ function bindEvents() {
     els.moveStopDialog.close();
     openStopEditDialog(index);
   });
-  els.moveStopEditTabs.querySelector('[data-move-stop-edit-tab="MOVE"]').addEventListener("click", () => {});
   document.querySelector("#customScheduleButton").addEventListener("click", showCustomScheduleForm);
   document.querySelector("#returnHotelButton").addEventListener("click", openHotelDialog);
   document.querySelector("#closeHotelDialog").addEventListener("click", () => els.hotelDialog.close());
@@ -344,20 +293,30 @@ function bindEvents() {
   els.addDayButton.addEventListener("click", addTravelDay);
   els.previousDay.addEventListener("click", () => switchDay(state.activeDay - 1));
   els.nextDay.addEventListener("click", () => switchDay(state.activeDay + 1));
-  els.transportButtons.forEach((button) => button.addEventListener("click", () => setTravelMode(button.dataset.mode)));
   els.listTabButton.addEventListener("click", () => setMainTab("LIST"));
   els.routeTabButton.addEventListener("click", () => setMainTab("ROUTE"));
   els.ledgerTabButton.addEventListener("click", () => setMainTab("LEDGER"));
-  els.expenseAddButton.addEventListener("click", () => {
-    if (!expenseCategories().length) return alert("먼저 + 항목 버튼으로 지출 항목을 추가해 주세요.");
-    editingExpenseId = null;
-    els.expenseForm.reset();
-    renderExpenseOwners("공통");
-    populateExpensePlaces();
-    els.expenseDay.value = String(state.activeDay);
-    els.expenseForm.classList.remove("hidden");
-    els.expenseTitle.focus();
-  });
+  els.expenseAddButton.addEventListener("click", () => openExpenseForm());
+  for (const box of [els.expenseList, els.rankingDetails]) {
+    box.addEventListener("click", (event) => {
+      const edit = event.target.closest("[data-expense-edit]");
+      if (edit) return editExpense(edit.dataset.expenseEdit);
+      const remove = event.target.closest("[data-expense-remove]");
+      if (!remove) return;
+      state.expenses = state.expenses.filter((expense) => String(expense.id) !== remove.dataset.expenseRemove);
+      saveState();
+      renderLedger();
+    });
+  }
+  for (const type of ["click", "keydown"]) {
+    document.addEventListener(type, (event) => {
+      const badge = event.target.closest?.("[data-tabelog-url]");
+      if (!badge || (type === "keydown" && event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.open(badge.dataset.tabelogUrl, "_blank", "noopener");
+    }, true);
+  }
   els.expenseCancelButton.addEventListener("click", closeExpenseForm);
   els.expenseForm.addEventListener("submit", saveExpense);
   els.participantAddButton.addEventListener("click", addParticipant);
@@ -432,24 +391,12 @@ function arrangeLedgerLayout() {
   if (els.rankingPanel.previousElementSibling !== els.rankingAnchor) els.rankingAnchor.after(els.rankingPanel);
 }
 
-function setTravelMode(mode) {
-  state.travelMode = ["AUTO", "WALKING", "TRANSIT"].includes(mode) ? mode : "AUTO";
-  updateTransportUi();
-  saveLocalState();
-  render();
-  drawMap();
-}
-
-function updateTransportUi() {
-  els.transportButtons.forEach((button) => button.classList.toggle("active", button.dataset.mode === state.travelMode));
-}
-
 async function switchDay(dayIndex) {
   if (dayIndex < 0 || dayIndex >= state.days.length || dayIndex === state.activeDay) return;
   state.activeDay = dayIndex;
   els.startTime.value = state.startTime;
   updateDayUi();
-  if (mapsReady && state.stops.length > 1 && !state.legs.length) await calculateLegs();
+  if (mapsReady) await calculateLegs();
   saveLocalState();
   render();
   drawMap();
@@ -457,12 +404,7 @@ async function switchDay(dayIndex) {
 
 function updateDayUi() {
   els.dayTabs.innerHTML = state.days.map((_, index) => `<button class="day-tab ${index === state.activeDay ? "active" : ""}" data-day="${index}" role="tab" aria-selected="${index === state.activeDay}">${index + 1}일차</button>`).join("");
-  els.dayTabs.querySelectorAll(".day-tab").forEach((tab, index) => {
-    const active = index === state.activeDay;
-    tab.classList.toggle("active", active);
-    tab.setAttribute("aria-selected", String(active));
-    if (active) tab.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
-  });
+  els.dayTabs.querySelector(".day-tab.active")?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
   els.previousDay.disabled = state.activeDay === 0;
   els.nextDay.disabled = state.activeDay === state.days.length - 1;
 }
@@ -474,7 +416,6 @@ function addTravelDay() {
   if (!Number.isInteger(count) || count < 1 || count > 30) return alert("1~30 사이의 숫자로 입력해 주세요.");
   for (let index = 0; index < count; index += 1) {
     state.days.push({ startTime: "10:00", stops: [], legs: [] });
-    state.customItems.push([]);
     state.budgets.days.push(0);
     state.budgets.manualDays.push(false);
   }
@@ -591,10 +532,9 @@ async function createBlankTrip(event) {
     return alert(error.message || "새 여행을 만들지 못했습니다.");
   }
   const blankPlannerData = {
-    expenses: [], participants: [], selectedHotel: null, customItems: [[]],
+    expenses: [], participants: [], selectedHotel: null,
     budgets: { total: 0, days: [0, 0], manualDays: [false, false], categories: {}, categoryOrder: [] },
-    mapHiddenKeys: [], mapVisibilityInitialized: false, mapVisibilityKeyVersion: 2,
-    manualArrivals: [[]], dayStartTimes: ["10:00"], dayCount: 1,
+    mapHiddenKeys: [], mapVisibilityInitialized: false, dayStartTimes: ["10:00"], dayCount: 1,
   };
   const initialized = await supabase.rpc("namba_replace_trip_state", {
     p_trip_id: data,
@@ -627,24 +567,10 @@ function openSharedTripLink(event) {
 
 async function openSharedTrip(tripId, silent = false) {
   if (!silent) setCloudUi("공유 여행 확인 중", "저장된 일정을 불러오고 있습니다.", "확인 중");
-  const previousLegsByRoute = new Map();
-  state.days.forEach((day) => {
-    day.stops.slice(0, -1).forEach((origin, index) => {
-      const destination = day.stops[index + 1];
-      const leg = day.legs[index];
-      if (origin && destination && leg && (leg.walking || leg.transit)) {
-        previousLegsByRoute.set(routeLegKey(origin, destination), leg);
-      }
-    });
-  });
-  // 여행·일정 목록 버전·일정 목록을 한 번에(같은 시점) 받는다. 이미 가진 버전과 같으면 목록(약 240KB)은 빠져서 온다.
-  // 버전은 서버가 일정이 실제로 바뀔 때만 올리므로, 예전 사이트에서 저장한 경우도 정확히 반영된다. (Supabase 월 5GB 한도)
-  // 요청을 시작할 때의 캐시를 따로 잡아 둔다. 기다리는 사이 다른 여행을 열어 전역 캐시가 바뀌어도 섞이지 않게 한다.
   const cacheSnapshot = cachedStopsKey && cachedStopsKey.tripId === tripId && cachedStopsRows
     ? { version: cachedStopsKey.version, rows: cachedStopsRows } : null;
-  const knownVersion = cacheSnapshot ? cacheSnapshot.version : null;
   const loadTrip = (version) => supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
-  let loaded = await loadTrip(knownVersion);
+  let loaded = await loadTrip(cacheSnapshot?.version ?? null);
   if (loaded.error) throw loaded.error;
   if (!loaded.data) {
     const pin = prompt("이 여행의 참여 PIN을 입력하세요.");
@@ -665,7 +591,6 @@ async function openSharedTrip(tripId, silent = false) {
   let stopsRows = loaded.data.stops;
   if (stopsRows == null) {
     if (cacheSnapshot && cacheSnapshot.version === loaded.data.stops_version) {
-      // 일정 목록이 그대로면 저장해 둔 목록을 쓴다(화면에서 고쳐도 원본이 안 바뀌게 복사본).
       stopsRows = structuredClone(cacheSnapshot.rows);
     } else {
       loaded = await loadTrip(null);
@@ -674,34 +599,26 @@ async function openSharedTrip(tripId, silent = false) {
       stopsRows = loaded.data.stops || [];
     }
   }
-  // 응답이 요청한 여행 것일 때만 캐시에 넣는다.
   if (loaded.data.id === tripId) {
     cachedStopsRows = structuredClone(stopsRows);
     cachedStopsKey = { tripId, version: loaded.data.stops_version };
   }
-  const tripResult = { data: loaded.data };
-  const stopsResult = { data: stopsRows };
-  const plannerData = tripResult.data.planner_data || {};
-  const savedScheduleDays = (stopsResult.data || []).filter((stop) => stop.planner_meta?.isWishlist !== true && (stop.planner_meta?.dayIndex !== undefined || Number(stop.sort_order) < 9000)).map((stop) => Number.isInteger(Number(stop.planner_meta?.dayIndex)) ? Number(stop.planner_meta.dayIndex) : Math.floor((Number(stop.sort_order) || 0) / 1000));
+  const plannerData = loaded.data.planner_data || {};
+  const dayIndexOf = (stop) => Math.max(0, Number(stop.planner_meta?.dayIndex) || 0);
+  const savedScheduleDays = stopsRows.filter((stop) => stop.planner_meta?.isWishlist !== true).map(dayIndexOf);
   const storedDayCount = Math.max(1, Number(plannerData.dayCount) || 0, Array.isArray(plannerData.dayStartTimes) ? plannerData.dayStartTimes.length : 0, savedScheduleDays.length ? Math.max(...savedScheduleDays) + 1 : 0);
-  state.days = normalizeDays(Array.from({ length: storedDayCount }, () => ({})));
+  const defaultStart = String(loaded.data.start_time || "10:00").slice(0, 5);
+  state.days = Array.from({ length: storedDayCount }, (_, index) => ({ startTime: String(plannerData.dayStartTimes?.[index] || defaultStart).slice(0, 5), stops: [], legs: [] }));
   state.activeDay = Math.min(state.activeDay, state.days.length - 1);
-  state.days.forEach((day) => { day.startTime = String(tripResult.data.start_time || "10:00").slice(0, 5); });
   state.wishlist = [];
-  if (Array.isArray(plannerData.dayStartTimes)) {
-    state.days.forEach((day, index) => { day.startTime = String(plannerData.dayStartTimes[index] || day.startTime).slice(0, 5); });
-  }
   state.expenses = Array.isArray(plannerData.expenses) ? plannerData.expenses : [];
   state.participants = normalizeParticipants(plannerData.participants);
   state.selectedHotel = normalizeSelectedHotel(plannerData.selectedHotel);
-  state.customItems = normalizeCustomItems(plannerData.customItems, state.days.length);
   state.budgets = normalizeBudgets(plannerData.budgets, state.days.length);
   state.mapHiddenKeys = Array.isArray(plannerData.mapHiddenKeys) ? plannerData.mapHiddenKeys : [];
   state.mapVisibilityInitialized = Boolean(plannerData.mapVisibilityInitialized);
-  state.mapVisibilityKeyVersion = Number(plannerData.mapVisibilityKeyVersion) || 0;
   if (plannerData.exchangeRate) state.exchangeRate = plannerData.exchangeRate;
-  (stopsResult.data || []).forEach((stop) => {
-    const encodedOrder = Number(stop.sort_order) || 0;
+  stopsRows.forEach((stop) => {
     const place = {
       placeId: stop.place_id,
       name: stop.name,
@@ -714,51 +631,38 @@ async function openSharedTrip(tripId, silent = false) {
       fixedTime: stop.fixed_time ? String(stop.fixed_time).slice(0, 5) : null,
       ...(stop.planner_meta || {}),
     };
-    const isWishlist = stop.planner_meta?.isWishlist === true || (encodedOrder >= 9000 && stop.planner_meta?.dayIndex === undefined);
-    if (isWishlist) {
+    if (stop.planner_meta?.isWishlist === true) {
       state.wishlist.push({ ...place, category: place.category || inferCategory(place.name), isFavorite: place.isFavorite !== false });
       return;
     }
-    const dayIndex = Number.isInteger(Number(stop.planner_meta?.dayIndex)) ? Math.max(0, Number(stop.planner_meta.dayIndex)) : Math.max(0, Math.floor(encodedOrder / 1000));
+    const dayIndex = dayIndexOf(stop);
     while (state.days.length <= dayIndex) state.days.push({ startTime: "10:00", stops: [], legs: [] });
     state.days[dayIndex].stops.push(place);
   });
-  state.days[0].stops = state.days[0].stops.filter((stop, stopIndex) => !isLegacyFirstDayHotel(stop, stopIndex));
   const wishlistByPlaceId = new Map(state.wishlist.filter((place) => place.placeId).map((place) => [place.placeId, place]));
-  const sharedPlaceFields = ["category", "photoUri", "rating", "tabelogRating", "tabelogUrl", "isReservable", "acceptsCreditCards", "acceptsCashOnly", "openingHours", "openingHoursChecked", "placeDetailsChecked", "distanceInfo"];
+  const sharedPlaceFields = Object.keys(placeMeta({})).filter((field) => field !== "category");
   state.days.forEach((day) => day.stops.forEach((stop) => {
     const savedPlace = wishlistByPlaceId.get(stop.placeId);
     if (!savedPlace) return;
     if (!stop.isHotel && !stop.isHotelReturn) stop.category = savedPlace.category || inferCategory(savedPlace.name);
     sharedPlaceFields.forEach((field) => {
-      if (field === "category") return;
       if (stop[field] === undefined || stop[field] === null || stop[field] === "") stop[field] = savedPlace[field];
     });
   }));
   if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
-  state.days.forEach((day, dayIndex) => {
-    const arrivals = Array.isArray(plannerData.manualArrivals?.[dayIndex]) ? plannerData.manualArrivals[dayIndex] : [];
-    day.legs = day.stops.slice(0, -1).map((origin, legIndex) => {
-      const manualArrivalTime = arrivals[legIndex] || "";
-      const cachedLeg = previousLegsByRoute.get(routeLegKey(origin, day.stops[legIndex + 1]));
-      return cachedLeg ? { ...cachedLeg, manualArrivalTime } : { manualArrivalTime, isLoading: true };
-    });
+  state.days.forEach((day) => {
+    day.legs = day.stops.slice(1).map((stop, index) => legCache.get(routeLegKey(day.stops[index], legDestination(stop))) || { isLoading: true });
   });
-  if (!state.mapVisibilityInitialized || state.mapVisibilityKeyVersion < 2) {
-    const airportKeys = state.days.flatMap((day, dayIndex) => day.stops.map((stop, index) => ({ stop, index, dayIndex })))
-      .filter(({ stop }) => stop.fixedRole?.startsWith("airport"))
-      .map(({ stop, index, dayIndex }) => mapStopKey(stop, index, dayIndex));
-    state.mapHiddenKeys = airportKeys;
+  if (!state.mapVisibilityInitialized) {
+    state.mapHiddenKeys = state.days.flatMap((day, dayIndex) => day.stops.map((stop, index) => stop.fixedRole?.startsWith("airport") ? mapStopKey(stop, index, dayIndex) : null)).filter(Boolean);
     state.mapVisibilityInitialized = true;
-    state.mapVisibilityKeyVersion = 2;
   }
-  migrateLegacyCustomItems();
   const airportArrival = state.days[0].stops.find((stop) => stop.fixedRole === "airport_arrival");
   if (airportArrival?.fixedTime) state.days[0].startTime = airportArrival.fixedTime;
   cloudReady = true;
-  lastKnownCloudUpdate = tripResult.data.updated_at || "";
+  lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
-  localStorage.setItem(storageKey(), JSON.stringify(state));
+  saveLocalState();
   els.startTime.value = state.startTime;
   updateDayUi();
   render();
@@ -800,40 +704,25 @@ async function saveToCloud() {
   cloudSaveInFlight = true;
   if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
   setCloudUi("저장 중…", "일정을 클라우드에 반영하고 있습니다.", "공유 링크 복사");
-  const allStops = state.days.flatMap((day, dayIndex) => day.stops
-    .filter((stop, index) => !(dayIndex === 0 && isLegacyFirstDayHotel(stop, index)))
-    .map((stop, index) => ({ stop, index, dayIndex })));
+  const allStops = state.days.flatMap((day, dayIndex) => day.stops.map((stop, index) => ({ stop, index, dayIndex })));
   allStops.push(...state.wishlist.map((stop, index) => ({ stop, index: 1000000 + index, dayIndex: 0, isWishlist: true })));
   const rows = allStops.map(({ stop, index, dayIndex, isWishlist }) => ({
     trip_id: activeTripId,
-      place_id: stop.placeId || null,
-      name: stop.name,
-      address: stop.address || "",
-      latitude: stop.location.lat,
-      longitude: stop.location.lng,
-      stay_minutes: stop.stayMinutes || 0,
-      sort_order: isWishlist ? index : (dayIndex * 1000) + index,
-      is_hotel: isWishlist ? false : Boolean(stop.isHotel),
-      is_fixed: isWishlist ? false : Boolean(stop.isFixed),
-      fixed_role: isWishlist ? null : stop.fixedRole || null,
-      fixed_time: isWishlist ? null : stop.fixedTime || null,
-      planner_meta: isWishlist ? {
-        isWishlist: true,
-        category: stop.category || "미분류",
-        isFavorite: Boolean(stop.isFavorite),
-        photoUri: stop.photoUri || "",
-        rating: Number(stop.rating) || null,
-        tabelogRating: Number(stop.tabelogRating) || null,
-        tabelogUrl: stop.tabelogUrl || "",
-        isReservable: typeof stop.isReservable === "boolean" ? stop.isReservable : null,
-        acceptsCreditCards: typeof stop.acceptsCreditCards === "boolean" ? stop.acceptsCreditCards : null,
-        acceptsCashOnly: typeof stop.acceptsCashOnly === "boolean" ? stop.acceptsCashOnly : null,
-        openingHours: stop.openingHours || null,
-        openingHoursChecked: Boolean(stop.openingHoursChecked),
-        placeDetailsChecked: Boolean(stop.placeDetailsChecked),
-        distanceInfo: stop.distanceInfo || null,
-        googleMapsURI: stop.googleMapsURI || "",
-      } : {
+    place_id: stop.placeId || null,
+    name: stop.name,
+    address: stop.address || "",
+    latitude: stop.location.lat,
+    longitude: stop.location.lng,
+    stay_minutes: stop.stayMinutes || 0,
+    sort_order: isWishlist ? index : (dayIndex * 1000) + index,
+    is_hotel: isWishlist ? false : Boolean(stop.isHotel),
+    is_fixed: isWishlist ? false : Boolean(stop.isFixed),
+    fixed_role: isWishlist ? null : stop.fixedRole || null,
+    fixed_time: isWishlist ? null : stop.fixedTime || null,
+    planner_meta: isWishlist
+      ? { ...placeMeta(stop), isWishlist: true, category: stop.category || "미분류", isFavorite: Boolean(stop.isFavorite) }
+      : {
+        ...placeMeta(stop),
         dayIndex,
         isCustom: Boolean(stop.isCustom),
         isHotelReturn: Boolean(stop.isHotelReturn),
@@ -843,41 +732,23 @@ async function saveToCloud() {
         startLocation: stop.startLocation || null,
         endPlaceName: stop.endPlaceName || null,
         note: stop.note || "",
-        needsEndPlace: Boolean(stop.needsEndPlace),
-        googleMapsURI: stop.googleMapsURI || "",
-        category: stop.category || "",
-        photoUri: stop.photoUri || "",
-        rating: Number(stop.rating) || null,
-        tabelogRating: Number(stop.tabelogRating) || null,
-        tabelogUrl: stop.tabelogUrl || "",
-        isReservable: typeof stop.isReservable === "boolean" ? stop.isReservable : null,
-        acceptsCreditCards: typeof stop.acceptsCreditCards === "boolean" ? stop.acceptsCreditCards : null,
-        acceptsCashOnly: typeof stop.acceptsCashOnly === "boolean" ? stop.acceptsCashOnly : null,
-        openingHours: stop.openingHours || null,
-        openingHoursChecked: Boolean(stop.openingHoursChecked),
-        placeDetailsChecked: Boolean(stop.placeDetailsChecked),
-        distanceInfo: stop.distanceInfo || null,
         manualTravelMinutes: Math.max(0, Number(stop.manualTravelMinutes) || 0),
         alternatives: Array.isArray(stop.alternatives) ? stop.alternatives : [],
       },
   }));
   const updatedAt = new Date().toISOString();
-  lastLocalCloudUpdate = updatedAt;
   lastKnownCloudUpdate = updatedAt;
   const plannerData = {
     expenses: state.expenses,
-      participants: state.participants,
-      selectedHotel: state.selectedHotel,
-      customItems: state.customItems,
-      exchangeRate: state.exchangeRate,
-      budgets: state.budgets,
-      mapHiddenKeys: state.mapHiddenKeys,
-      mapVisibilityInitialized: state.mapVisibilityInitialized,
-      mapVisibilityKeyVersion: state.mapVisibilityKeyVersion || 2,
-      manualArrivals: state.days.map((day) => day.legs.map((leg) => leg?.manualArrivalTime || "")),
-      dayStartTimes: state.days.map((day) => day.startTime),
-      dayCount: state.days.length,
-      contentSignature: contentHash(),
+    participants: state.participants,
+    selectedHotel: state.selectedHotel,
+    exchangeRate: state.exchangeRate,
+    budgets: state.budgets,
+    mapHiddenKeys: state.mapHiddenKeys,
+    mapVisibilityInitialized: state.mapVisibilityInitialized,
+    dayStartTimes: state.days.map((day) => day.startTime),
+    dayCount: state.days.length,
+    contentSignature: contentHash(),
     writerId: clientInstanceId,
   };
   lastKnownContentSignature = plannerData.contentSignature;
@@ -891,6 +762,25 @@ async function saveToCloud() {
   if (replaceResult.error) return failCloudSave(replaceResult.error);
   cloudSaveInFlight = false;
   setCloudUi("공유 저장됨", "변경 내용이 일행 화면에 실시간 반영됩니다.", "공유 링크 복사");
+}
+
+function placeMeta(stop) {
+  const flag = (value) => typeof value === "boolean" ? value : null;
+  return {
+    category: stop.category || "",
+    googleMapsURI: stop.googleMapsURI || "",
+    photoUri: stop.photoUri || "",
+    rating: Number(stop.rating) || null,
+    tabelogRating: Number(stop.tabelogRating) || null,
+    tabelogUrl: stop.tabelogUrl || "",
+    isReservable: flag(stop.isReservable),
+    acceptsCreditCards: flag(stop.acceptsCreditCards),
+    acceptsCashOnly: flag(stop.acceptsCashOnly),
+    openingHours: stop.openingHours || null,
+    openingHoursChecked: Boolean(stop.openingHoursChecked),
+    placeDetailsChecked: Boolean(stop.placeDetailsChecked),
+    distanceInfo: stop.distanceInfo || null,
+  };
 }
 
 function failCloudSave(error) {
@@ -919,42 +809,30 @@ function subscribeToTripChanges() {
       scheduleRealtimeRefresh();
     })
     .subscribe((status) => {
-      if (status === "SUBSCRIBED") setCloudUi("실시간 동기화됨", "일행의 변경 내용이 새로고침 없이 반영됩니다.", "공유 링크 복사");
+      realtimeLive = status === "SUBSCRIBED";
+      if (realtimeLive) setCloudUi("실시간 동기화됨", "일행의 변경 내용이 새로고침 없이 반영됩니다.", "공유 링크 복사");
     });
   clearInterval(realtimeVersionTimer);
-  realtimeVersionTimer = setInterval(checkCloudVersion, 15000);
+  realtimeVersionTimer = setInterval(() => { if (!realtimeLive) checkCloudVersion(); }, 15000);
 }
 
 function isNewCloudVersion(updatedAt) {
-  if (!updatedAt) return false;
-  if (Math.abs(Date.parse(updatedAt) - Date.parse(lastLocalCloudUpdate || 0)) < 10) return false;
-  return updatedAt !== lastKnownCloudUpdate;
+  return Boolean(updatedAt) && updatedAt !== lastKnownCloudUpdate;
 }
 
 async function checkCloudVersion() {
   if (!cloudReady || cloudSavePending || cloudSaveInFlight || document.hidden) return;
-  // 15초마다 도는 확인이라 수정 시각과 작성자만 받는다(약 100바이트).
-  // 수정 시각이 바뀌었을 때만 내용 해시를 받아 비교하고, 실제로 내용이 달라졌을 때만 전체를 다시 불러온다.
-  // (Supabase 월 5GB 한도: 예전에는 15초마다 여행 데이터 전체 약 30KB를 받았다)
   const { data, error } = await supabase.from("namba_trips")
-    .select("updated_at,writerId:planner_data->>writerId")
+    .select("updated_at,writerId:planner_data->>writerId,contentSignature:planner_data->>contentSignature")
     .eq("id", activeTripId).maybeSingle();
-  if (error || data?.writerId === clientInstanceId) return;
-  if (!isNewCloudVersion(data?.updated_at)) return;
-  const sig = await supabase.from("namba_trips")
-    .select("updated_at,contentSignature:planner_data->>contentSignature")
-    .eq("id", activeTripId).maybeSingle();
-  if (sig.error) return;
-  const remoteSignature = sig.data?.contentSignature || "";
-  if (remoteSignature && remoteSignature === lastKnownContentSignature) {
-    lastKnownCloudUpdate = sig.data?.updated_at || lastKnownCloudUpdate;
+  if (error || data?.writerId === clientInstanceId || !isNewCloudVersion(data?.updated_at)) return;
+  if (data.contentSignature && data.contentSignature === lastKnownContentSignature) {
+    lastKnownCloudUpdate = data.updated_at;
     return;
   }
   scheduleRealtimeRefresh();
 }
 
-// 공유 내용의 짧은 해시(16자). 예전에는 내용 전체를 직렬화한 긴 문자열(약 19KB)을 그대로 저장해서
-// 저장할 때마다 실시간 알림과 조회 크기가 커졌다. 비교는 같은지 여부만 보므로 해시로 충분하다.
 function contentHash() {
   return hashText(sharedStateSignature());
 }
@@ -971,8 +849,6 @@ function hashText(text) {
   return "h1:" + (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
 }
 
-// 화면이 가려진 동안(휴대폰 화면 꺼짐·다른 앱 사용) 일행의 변경이 와도 전체(약 250KB)를 매번 받지 않는다.
-// 다시 화면을 볼 때 한 번만 받는다. (Supabase 월 5GB 한도)
 let refreshWhenVisible = false;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
@@ -980,7 +856,6 @@ document.addEventListener("visibilitychange", () => {
     refreshWhenVisible = false;
     scheduleRealtimeRefresh();
   } else {
-    // 가려진 사이 연결이 끊겨 알림을 놓쳤을 수 있으니, 돌아오면 수정 시각만 바로 확인한다(약 100바이트).
     checkCloudVersion();
   }
 });
@@ -1223,18 +1098,18 @@ async function buildDistanceInfo(place) {
 }
 
 async function enrichMissingWishlistInfo() {
-  const missing = state.wishlist.filter((place) => !place.distanceInfo?.stationMeters || (place.distanceInfo?.region === "OSAKA" && !place.distanceInfo?.hotelMeters));
+  const missing = state.wishlist.filter((place) => !place.distanceInfo);
   for (const place of missing) {
     place.distanceInfo = await buildDistanceInfo(place).catch(() => null);
-    saveLocalState();
     renderWishlist();
     renderRouteCandidates();
   }
+  if (missing.length) saveState();
 }
 
 async function enrichMissingWishlistPhotos() {
   if (!mapsReady) return;
-  const missing = state.wishlist.filter((place) => !place.photoUri || !place.rating || !place.placeId || !place.placeDetailsChecked || !place.openingHoursChecked);
+  const missing = state.wishlist.filter((place) => !place.placeDetailsChecked);
   if (!missing.length) return;
   const { Place } = await google.maps.importLibrary("places");
   let changed = false;
@@ -1255,8 +1130,9 @@ async function enrichMissingWishlistPhotos() {
         });
         place = result.places?.[0];
       }
+      savedPlace.placeDetailsChecked = true;
+      changed = true;
       if (!place) continue;
-      if (!savedPlace.placeDetailsChecked) { savedPlace.placeDetailsChecked = true; changed = true; }
       const photoUri = place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "";
       if (photoUri && !savedPlace.photoUri) { savedPlace.photoUri = photoUri; changed = true; }
       if (place.rating && !savedPlace.rating) { savedPlace.rating = Number(place.rating); changed = true; }
@@ -1328,7 +1204,8 @@ async function addWishlistToDay(wishlistIndex, dayIndex, visitOrder) {
 async function enrichHotelPhoto() {
   if (!mapsReady) return;
   const hotel = getHotelStop();
-  if (!hotel?.placeId || hotel.photoUri) return;
+  if (!hotel?.placeId || hotel.photoUri || hotelPhotoTried === hotel.placeId) return;
+  hotelPhotoTried = hotel.placeId;
   try {
     const { Place } = await google.maps.importLibrary("places");
     const place = new Place({ id: hotel.placeId });
@@ -1343,9 +1220,6 @@ async function enrichHotelPhoto() {
   }
 }
 
-// 구글 장소 사진 주소는 시간이 지나면 만료된다(저장해 두고 재사용하면 안 됨).
-// 사진이 안 열리면 그 장소의 사진을 새로 받아 저장해서, 공유 중인 모두에게 고쳐진 사진이 보이게 한다.
-// 한 화면을 여는 동안 장소마다 최대 한 번만 다시 받는다(새 주소도 실패해도 반복 호출하지 않음).
 const brokenPhotoUris = new Set();
 const repairedPlaceIds = new Set();
 let photoRepairTimer = null;
@@ -1368,7 +1242,6 @@ function schedulePhotoRepair(delay) {
 async function repairBrokenPhotos() {
   if (photoRepairRunning) { schedulePhotoRepair(1000); return; }
   if (!mapsReady) {
-    // 지도가 끝내 안 뜨면(키 문제 등) 30초 뒤 포기한다.
     if (++photoRepairWaits <= 20) schedulePhotoRepair(1500);
     return;
   }
@@ -1377,13 +1250,11 @@ async function repairBrokenPhotos() {
     brokenPhotoUris.has(place.photoUri) && !repairedPlaceIds.has(place.placeId));
   if (!targets.length) return;
   photoRepairRunning = true;
-  // 요청을 시작할 때의 깨진 주소(장소별). 받는 사이 주소가 바뀌었으면 교체하지 않기 위해 기억한다.
   const startUris = new Map();
   targets.forEach((place) => {
     if (!startUris.has(place.placeId)) startUris.set(place.placeId, new Set());
     startUris.get(place.placeId).add(place.photoUri);
   });
-  // 구글 응답이 끝나지 않아도 10초 뒤에는 포기해서 실행 표시가 계속 켜져 있지 않게 한다.
   const withTimeout = (promise) => Promise.race([promise,
     new Promise((_, reject) => setTimeout(() => reject(new Error("시간 초과")), 10000))]);
   try {
@@ -1399,7 +1270,6 @@ async function repairBrokenPhotos() {
         console.info("사진 다시 받기 실패", error?.message || "");
       }
     }
-    // 받는 사이 다른 사람이 사진을 바꿨으면 덮어쓰지 않는다(시작할 때의 깨진 주소 그대로일 때만 교체).
     let changed = false;
     const latest = [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
     latest.forEach((place) => {
@@ -1413,29 +1283,6 @@ async function repairBrokenPhotos() {
   } finally {
     photoRepairRunning = false;
   }
-}
-
-async function insertWishlistAt(wishlistIndex, stopIndex) {
-  const candidate = state.wishlist[wishlistIndex];
-  if (!candidate) return;
-  const airportIndex = state.stops.findIndex((stop) => stop.fixedRole === "airport_departure");
-  const upperLimit = airportIndex >= 0 ? airportIndex : state.stops.length;
-  const insertIndex = Math.min(Math.max(1, stopIndex), upperLimit);
-  state.stops.splice(insertIndex, 0, {
-    ...candidate,
-    alternatives: [],
-    manualTravelMinutes: 0,
-    stayMinutes: candidate.stayMinutes || 60,
-    isHotel: false,
-    isFixed: false,
-    fixedRole: null,
-    fixedTime: null,
-  });
-  state.legs = [];
-  if (mapsReady) await calculateLegs();
-  saveState();
-  render();
-  drawMap();
 }
 
 function addWishlistAlternative(wishlistIndex, stopIndex) {
@@ -1463,39 +1310,42 @@ async function addHotelReturn() {
 }
 
 async function calculateLegs() {
-  if (!mapsReady || state.stops.length < 2) {
-    state.legs = [];
-    return;
-  }
   const calculationVersion = ++legCalculationVersion;
   const dayIndex = state.activeDay;
   const stops = [...state.days[dayIndex].stops];
   const legs = [];
-  for (let i = 0; i < stops.length - 1; i++) {
-    const origin = stops[i];
-    const destinationStop = stops[i + 1];
-    if (destinationStop.isCustom && !destinationStop.startLocation) {
-      legs.push({ customGap: true });
-      continue;
-    }
-    const destination = destinationStop.isCustom
-      ? { name: destinationStop.startPlaceName, location: destinationStop.startLocation }
-      : destinationStop;
-    const [walkingResult, transit] = await Promise.all([
-      computeRoute(origin, destination, "WALKING").catch((error) => { console.error(error); return null; }),
-      computeRoute(origin, destination, "TRANSIT").catch((error) => { console.warn("Transit route unavailable", error); return null; }),
-    ]);
-    const directMeters = straightDistance(origin.location, destination.location);
-    const estimatedWalking = estimateWalkingRoute(origin, destination, directMeters);
-    const walking = walkingResult || (estimatedWalking.seconds <= 20 * 60 ? estimatedWalking : null);
-    const sameAsWalking = walking && transit &&
-      Math.abs(walking.seconds - transit.seconds) <= 60 &&
-      Math.abs((walking.meters || 0) - (transit.meters || 0)) <= 100;
-    legs.push({ walking, transit: sameAsWalking ? null : transit });
-  }
+  for (let i = 0; i < stops.length - 1; i++) legs.push(await computeLeg(stops[i], stops[i + 1]));
   if (calculationVersion !== legCalculationVersion) return;
   state.days[dayIndex].legs = legs;
-  localStorage.setItem(storageKey(), JSON.stringify(state));
+  saveLocalState();
+}
+
+function legDestination(stop) {
+  return stop.isCustom ? { name: stop.startPlaceName, location: stop.startLocation } : stop;
+}
+
+async function computeLeg(origin, destinationStop) {
+  if (destinationStop.isCustom && !destinationStop.startLocation) return { customGap: true };
+  const destination = legDestination(destinationStop);
+  const key = routeLegKey(origin, destination);
+  if (legCache.has(key)) return legCache.get(key);
+  if (!mapsReady) return null;
+  const walkingResult = await computeRoute(origin, destination, "WALKING").catch((error) => { console.error(error); return null; });
+  const estimatedWalking = estimateWalkingRoute(origin, destination);
+  const walking = walkingResult || (estimatedWalking.seconds <= 20 * 60 ? estimatedWalking : null);
+  const transit = walking && walking.seconds <= 20 * 60
+    ? null
+    : await computeRoute(origin, destination, "TRANSIT").catch((error) => { console.warn("Transit route unavailable", error); return null; });
+  const sameAsWalking = walking && transit &&
+    Math.abs(walking.seconds - transit.seconds) <= 60 &&
+    Math.abs((walking.meters || 0) - (transit.meters || 0)) <= 100;
+  const leg = { key, walking, transit: sameAsWalking ? null : transit };
+  if (walkingResult || transit) legCache.set(key, leg);
+  return leg;
+}
+
+function toLatLngPath(path) {
+  return (path || []).map((p) => ({ lat: typeof p.lat === "function" ? p.lat() : p.lat, lng: typeof p.lng === "function" ? p.lng() : p.lng }));
 }
 
 async function computeRoute(origin, destination, travelMode) {
@@ -1510,12 +1360,9 @@ async function computeRoute(origin, destination, travelMode) {
   const route = routes?.[0];
   if (!route) return null;
   return {
-    meters: route?.distanceMeters || 0,
-    seconds: Math.round((route?.durationMillis || 0) / 1000),
-    path: (route?.path || []).map((p) => ({
-      lat: typeof p.lat === "function" ? p.lat() : p.lat,
-      lng: typeof p.lng === "function" ? p.lng() : p.lng,
-    })),
+    meters: route.distanceMeters || 0,
+    seconds: Math.round((route.durationMillis || 0) / 1000),
+    path: toLatLngPath(route.path),
   };
 }
 
@@ -1554,21 +1401,22 @@ async function computeBrowserTransitRoute(origin, destination, timing) {
     },
     fields: ["path", "distanceMeters", "durationMillis", "localizedValues", "travelAdvisory", "legs"],
   });
-  const route = (routes || []).find((candidate) => extractTransitSteps(candidate).length > 0);
+  const transitCount = (steps) => steps.filter((step) => step.type === "TRANSIT").length;
+  const route = (routes || []).find((candidate) => transitCount(extractJourneySteps(candidate)) > 0);
   if (!route) return null;
+  const journeySteps = extractJourneySteps(route);
   return {
     meters: route.distanceMeters || 0,
     seconds: Math.round((route.durationMillis || 0) / 1000),
-    path: (route.path || []).map((p) => ({ lat: typeof p.lat === "function" ? p.lat() : p.lat, lng: typeof p.lng === "function" ? p.lng() : p.lng })),
+    path: toLatLngPath(route.path),
     fareText: normalizeFare(route.localizedValues?.transitFare || route.travelAdvisory?.transitFare),
-    transitSteps: extractTransitSteps(route),
-    journeySteps: extractJourneySteps(route),
-    transfers: Math.max(0, extractTransitSteps(route).length - 1),
+    journeySteps,
+    transfers: Math.max(0, transitCount(journeySteps) - 1),
   };
 }
 
-function estimateWalkingRoute(origin, destination, directMeters = straightDistance(origin.location, destination.location)) {
-  const meters = Math.max(1, Math.round(directMeters * 1.18));
+function estimateWalkingRoute(origin, destination) {
+  const meters = Math.max(1, Math.round(straightDistance(origin.location, destination.location) * 1.18));
   return {
     meters,
     seconds: Math.max(60, Math.round(meters / 1.25)),
@@ -1597,18 +1445,6 @@ function getTransitTiming(origin, destination) {
   if (destination.fixedRole === "airport_departure" && destination.fixedTime) return { arrivalTime: makeNextTime(destination.fixedTime) };
   if (origin.fixedRole === "airport_arrival" && origin.fixedTime) return { departureTime: makeNextTime(origin.fixedTime) };
   return { departureTime: now };
-}
-
-function extractTransitSteps(route) {
-  return (route.legs || []).flatMap((leg) => leg.steps || []).map((step) => step.transitDetails).filter(Boolean).map((detail) => ({
-    line: detail.transitLine?.shortName || detail.transitLine?.name || detail.transitLine?.vehicle?.name || "대중교통",
-    headsign: detail.headsign || "",
-    from: detail.departureStop?.name || "",
-    to: detail.arrivalStop?.name || "",
-    departure: formatTransitTime(detail.departureTime),
-    arrival: formatTransitTime(detail.arrivalTime),
-    stops: detail.stopCount || 0,
-  }));
 }
 
 function extractJourneySteps(route) {
@@ -1683,16 +1519,13 @@ function inferSelectedHotel() {
   const candidates = state.days.flatMap((day) => day.stops).filter((stop) => !stop.isCustom && !stop.isHotelReturn && (stop.isHotel || stop.category === "숙소"));
   if (!candidates.length) return null;
   const counts = new Map();
-  candidates.forEach((stop) => {
-    const key = stop.placeId || `${stop.name}:${stop.location?.lat || ""}:${stop.location?.lng || ""}`;
-    counts.set(key, (counts.get(key) || 0) + 1);
-  });
-  candidates.sort((first, second) => {
-    const firstKey = first.placeId || `${first.name}:${first.location?.lat || ""}:${first.location?.lng || ""}`;
-    const secondKey = second.placeId || `${second.name}:${second.location?.lat || ""}:${second.location?.lng || ""}`;
-    return (counts.get(secondKey) || 0) - (counts.get(firstKey) || 0);
-  });
+  candidates.forEach((stop) => counts.set(placeKey(stop), (counts.get(placeKey(stop)) || 0) + 1));
+  candidates.sort((first, second) => counts.get(placeKey(second)) - counts.get(placeKey(first)));
   return normalizeSelectedHotel(candidates[0]);
+}
+
+function placeKey(place) {
+  return place?.placeId || `${place?.name}:${place?.location?.lat || ""}:${place?.location?.lng || ""}`;
 }
 
 function isSamePlace(first, second) {
@@ -1712,8 +1545,12 @@ function googleDirectionsUrl(origin, destination, mode) {
   return `https://www.google.com/maps/dir/?${params}`;
 }
 
+function visibleMapStops() {
+  return state.stops.filter((stop, index) => !stop.isCustom && stop.location && !state.mapHiddenKeys.includes(mapStopKey(stop, index)));
+}
+
 function openFullGoogleRoute() {
-  const routeStops = state.stops.filter((stop, index) => !stop.isCustom && stop.location && !state.mapHiddenKeys.includes(mapStopKey(stop, index)));
+  const routeStops = visibleMapStops();
   if (routeStops.length < 2) {
     alert("전체 경로를 열려면 실제 장소가 2곳 이상 필요합니다.");
     return;
@@ -1725,18 +1562,14 @@ function openFullGoogleRoute() {
   window.open(`https://www.google.com/maps/dir/${routePath}/data=!4m2!4m1!3e2`, "_blank", "noopener");
 }
 
-function getLegRoute(leg, mode = state.travelMode) {
-  if (!leg) return null;
-  if (leg.walking || leg.transit) {
-    if (mode === "AUTO") return chooseRecommendedRoute(leg);
-    return mode === "TRANSIT" ? leg.transit : leg.walking;
-  }
-  return mode === "WALKING" && Number.isFinite(Number(leg.seconds)) && Number.isFinite(Number(leg.meters)) ? leg : null;
+function getLegRoute(leg, mode = "AUTO") {
+  if (!leg?.walking && !leg?.transit) return null;
+  if (mode === "AUTO") return chooseRecommendedRoute(leg);
+  return mode === "TRANSIT" ? leg.transit : leg.walking;
 }
 
 function routeLegKey(origin, destination) {
-  const placeKey = (place) => place?.placeId || [place?.name, place?.location?.lat, place?.location?.lng].join(":");
-  return `${placeKey(origin)}>${placeKey(destination)}`;
+  return `${placeKey(origin)}@${origin.fixedTime || ""}>${placeKey(destination)}@${destination.fixedTime || ""}`;
 }
 
 function chooseRecommendedRoute(leg) {
@@ -1759,7 +1592,7 @@ function getRecommendedMode(leg) {
 function render() {
   renderWishlist();
   renderRouteCandidates();
-  if (!customScheduleFormOpen) renderCustomSchedule();
+  if (!customScheduleFormOpen) els.customScheduleSection.innerHTML = "";
   renderMapVisibilityControls();
   renderLedger();
   if (!state.stops.length) {
@@ -1769,7 +1602,7 @@ function render() {
     return;
   }
 
-  els.openGoogleRouteButton.disabled = state.stops.filter((stop, index) => !stop.isCustom && stop.location && !state.mapHiddenKeys.includes(mapStopKey(stop, index))).length < 2;
+  els.openGoogleRouteButton.disabled = visibleMapStops().length < 2;
 
   let clock = timeToMinutes(state.startTime);
   let clockKnown = true;
@@ -1802,7 +1635,6 @@ function render() {
       const walking = getLegRoute(leg, "WALKING");
       const transit = getLegRoute(leg, "TRANSIT");
       const selected = getLegRoute(leg);
-      const selectedMode = getRecommendedMode(leg);
       const selectedMinutes = selected ? Math.ceil(selected.seconds / 60) : 0;
       const transitMapUrl = googleDirectionsUrl(state.stops[index - 1], stop, "TRANSIT");
       const routeDistance = selected?.meters || transit?.meters || walking?.meters || 0;
@@ -1838,7 +1670,7 @@ function render() {
       ? `<span>${escapeHtml(fixedLabel)}</span>`
       : `<span>${escapeHtml(arrivalLabel)}</span>${!isRouteHotel && !isReturn ? `<span class="google-map-label">Google 지도 ↗</span>` : ""}`;
     const showPlaceDetails = isRouteHotel || isReturn || stop.photoUri || stop.rating || stop.tabelogRating || typeof stop.isReservable === "boolean";
-    const stopRatings = placeRatingsMarkup(stop, "data-stop-tabelog-url");
+    const stopRatings = placeRatingsMarkup(stop);
     const stopReservation = reservationStatusMarkup(isReturn ? { ...stop, category: "숙소" } : stop);
     const alternatives = Array.isArray(stop.alternatives) ? stop.alternatives : [];
     const alternativeMarkup = !stop.isFixed && !isRouteHotel && !isReturn ? `<div class="stop-alternatives">
@@ -1870,14 +1702,11 @@ function render() {
   const selectedLegs = state.legs.map((leg) => getLegRoute(leg)).filter(Boolean);
   const totalMeters = selectedLegs.reduce((sum, leg) => sum + (leg.meters || 0), 0);
   const totalSeconds = selectedLegs.reduce((sum, leg) => sum + (leg.seconds || 0), 0);
-  const modeLabel = state.travelMode === "AUTO" ? "자동 추천" : state.travelMode === "TRANSIT" ? "대중교통" : "도보";
-  els.totalSummary.textContent = `총 ${formatDistance(totalMeters)} · ${modeLabel} ${formatMinutes(Math.ceil(totalSeconds / 60))}`;
+  els.totalSummary.textContent = `총 ${formatDistance(totalMeters)} · 자동 추천 ${formatMinutes(Math.ceil(totalSeconds / 60))}`;
 }
 
 function mapStopKey(stop, index = state.stops.indexOf(stop), dayIndex = state.activeDay) {
-  if (!stop) return "";
-  const placeKey = stop.placeId || `${stop.name}:${stop.location?.lat || ""}:${stop.location?.lng || ""}`;
-  return `${dayIndex}:${index}:${placeKey}`;
+  return stop ? `${dayIndex}:${index}:${placeKey(stop)}` : "";
 }
 
 function shortMapStopLabel(stop) {
@@ -1933,7 +1762,7 @@ function showCustomScheduleForm(editIndex = null) {
   form.querySelector("[name=title]").focus();
   form.querySelector("[data-custom-cancel]").addEventListener("click", () => {
     customScheduleFormOpen = false;
-    renderCustomSchedule();
+    els.customScheduleSection.innerHTML = "";
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1969,10 +1798,6 @@ function showCustomScheduleForm(editIndex = null) {
     customScheduleFormOpen = false;
     render(); drawMap();
   });
-}
-
-function renderCustomSchedule() {
-  els.customScheduleSection.innerHTML = "";
 }
 
 async function refreshExchangeRate() {
@@ -2097,29 +1922,25 @@ function formatNumberInput(input) {
   input.value = formattedNumber(input.value);
 }
 
-function distributeDayBudgets() {
-  const manualDays = state.budgets.manualDays;
-  const fixedTotal = state.budgets.days.reduce((sum, value, index) => sum + (manualDays[index] ? value : 0), 0);
-  const autoIndexes = manualDays.map((manual, index) => manual ? -1 : index).filter((index) => index >= 0);
-  const remaining = Math.max(0, state.budgets.total - fixedTotal);
+function distributeDayBudgets(budgets) {
+  const fixedTotal = budgets.days.reduce((sum, value, index) => sum + (budgets.manualDays[index] ? value : 0), 0);
+  const autoIndexes = budgets.manualDays.map((manual, index) => manual ? -1 : index).filter((index) => index >= 0);
+  const remaining = Math.max(0, budgets.total - fixedTotal);
   const base = autoIndexes.length ? Math.floor(remaining / autoIndexes.length) : 0;
-  let remainder = remaining - base * autoIndexes.length;
-  autoIndexes.forEach((index) => {
-    state.budgets.days[index] = base + (remainder > 0 ? 1 : 0);
-    if (remainder > 0) remainder -= 1;
-  });
+  const extra = remaining - base * autoIndexes.length;
+  autoIndexes.forEach((index, position) => { budgets.days[index] = base + (position < extra ? 1 : 0); });
 }
 
 function updateBudget(type, key, value) {
   const amount = parseFormattedNumber(value);
   if (type === "total") {
     state.budgets.total = amount;
-    distributeDayBudgets();
+    distributeDayBudgets(state.budgets);
   }
   if (type === "day") {
     state.budgets.days[key] = amount;
     state.budgets.manualDays[key] = amount > 0;
-    distributeDayBudgets();
+    distributeDayBudgets(state.budgets);
   }
   if (type === "category") state.budgets.categories[key] = amount;
   saveState();
@@ -2204,13 +2025,9 @@ function renderLedger() {
     activeExpenseDayFilter = activeExpenseDayFilter === dayIndex ? null : dayIndex;
     renderLedger();
   }));
-  let visibleExpenses = activeExpenseDayFilter === null
-    ? commonExpenses
-    : commonExpenses.filter((expense) => expense.dayIndex === activeExpenseDayFilter);
-  if (activeExpenseCategoryFilter) visibleExpenses = visibleExpenses.filter((expense) => expense.category === activeExpenseCategoryFilter);
+  const visibleExpenses = activeExpenseCategoryFilter ? summaryExpenses.filter((expense) => expense.category === activeExpenseCategoryFilter) : summaryExpenses;
   els.categoryExpenseSummary.innerHTML = expenseCategories().map((category) => {
-    const scopedExpenses = activeExpenseDayFilter === null ? commonExpenses : commonExpenses.filter((expense) => expense.dayIndex === activeExpenseDayFilter);
-    const categoryExpenses = scopedExpenses.filter((item) => item.category === category);
+    const categoryExpenses = summaryExpenses.filter((item) => item.category === category);
     const categoryTotal = categoryExpenses.reduce((sum, item) => sum + expenseTotalYen(item), 0);
     const categoryWon = categoryExpenses.reduce((sum, item) => sum + expenseTotalWon(item), 0);
     const categoryBudget = state.budgets.categories[category] || 0;
@@ -2227,17 +2044,12 @@ function renderLedger() {
   }
   els.expenseList.innerHTML = [...visibleExpenses].sort((a, b) => a.dayIndex - b.dayIndex).map((expense) => `
     <article class="expense-card">
-      <div class="expense-card-head"><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)} · ${escapeHtml(expense.owner || "공통")}</span><div><button data-expense-edit="${expense.id}">수정</button><button data-expense-remove="${expense.id}" aria-label="지출 삭제">×</button></div></div>
+      <div class="expense-card-head"><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)} · ${escapeHtml(expense.owner || "공통")}</span><div><button data-expense-edit="${escapeHtml(expense.id)}">수정</button><button data-expense-remove="${escapeHtml(expense.id)}" aria-label="지출 삭제">×</button></div></div>
       <strong>${escapeHtml(expense.place || expense.title)}</strong>
       ${expense.place ? `<small>${escapeHtml(expense.title)}</small>` : ""}
       <div class="expense-amount">${ledgerExpenseDisplay(expense)}</div>
       ${expense.note ? `<p>${escapeHtml(expense.note)}</p>` : ""}
     </article>`).join("");
-  els.expenseList.querySelectorAll("[data-expense-remove]").forEach((button) => button.addEventListener("click", () => {
-    state.expenses = state.expenses.filter((expense) => String(expense.id) !== button.dataset.expenseRemove);
-    saveState(); renderLedger();
-  }));
-  els.expenseList.querySelectorAll("[data-expense-edit]").forEach((button) => button.addEventListener("click", () => editExpense(button.dataset.expenseEdit)));
 }
 
 function renderRanking() {
@@ -2256,7 +2068,7 @@ function renderRanking() {
   els.rankingList.querySelectorAll("[data-ranking-person]").forEach((button) => button.addEventListener("click", () => {
     activeRankingPerson = button.dataset.rankingPerson;
     renderRanking();
-    openExpenseFormForOwner(activeRankingPerson);
+    openExpenseForm(activeRankingPerson);
   }));
   els.rankingList.querySelectorAll("[data-participant-edit]").forEach((button) => button.addEventListener("click", () => renameParticipant(Number(button.dataset.participantEdit))));
   els.rankingList.querySelectorAll("[data-participant-remove]").forEach((button) => button.addEventListener("click", () => removeParticipant(Number(button.dataset.participantRemove))));
@@ -2268,22 +2080,16 @@ function renderRanking() {
   const details = state.expenses.filter((expense) => expense.owner === activeRankingPerson).sort((a, b) => a.dayIndex - b.dayIndex);
   els.rankingDetails.classList.remove("hidden");
   els.rankingDetails.innerHTML = `<div class="ranking-detail-head"><strong>${escapeHtml(activeRankingPerson)} 지출 내역</strong><span>${details.length}건</span></div>${details.length ? details.map((expense) => `
-    <article class="ranking-expense"><div><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)}</span><strong>${escapeHtml(expense.place || expense.title)}</strong>${expense.place ? `<small>${escapeHtml(expense.title)}</small>` : ""}</div><b>${dualExpenseCurrency(expenseTotal(expense), expenseCurrency(expense))}</b><div><button data-person-expense-edit="${expense.id}">수정</button><button data-person-expense-remove="${expense.id}">×</button></div></article>`).join("") : `<div class="ranking-empty">아직 개인 지출이 없습니다.</div>`}`;
-  els.rankingDetails.querySelectorAll("[data-person-expense-edit]").forEach((button) => button.addEventListener("click", () => editExpense(button.dataset.personExpenseEdit)));
-  els.rankingDetails.querySelectorAll("[data-person-expense-remove]").forEach((button) => button.addEventListener("click", () => {
-    state.expenses = state.expenses.filter((expense) => String(expense.id) !== button.dataset.personExpenseRemove);
-    saveState(); renderLedger();
-  }));
+    <article class="ranking-expense"><div><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)}</span><strong>${escapeHtml(expense.place || expense.title)}</strong>${expense.place ? `<small>${escapeHtml(expense.title)}</small>` : ""}</div><b>${dualExpenseCurrency(expenseTotal(expense), expenseCurrency(expense))}</b><div><button data-expense-edit="${escapeHtml(expense.id)}">수정</button><button data-expense-remove="${escapeHtml(expense.id)}">×</button></div></article>`).join("") : `<div class="ranking-empty">아직 개인 지출이 없습니다.</div>`}`;
 }
 
-function openExpenseFormForOwner(owner) {
+function openExpenseForm(owner = "공통") {
+  if (!expenseCategories().length) return alert("먼저 + 항목 버튼으로 지출 항목을 추가해 주세요.");
   editingExpenseId = null;
   els.expenseForm.reset();
   renderExpenseOwners(owner);
   populateExpensePlaces();
   els.expenseDay.value = String(state.activeDay);
-  els.expenseOwner.value = owner;
-  els.expenseCurrency.value = "JPY";
   els.expenseCurrencyUnit.textContent = "엔";
   els.expenseForm.classList.remove("hidden");
   els.expenseForm.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2327,9 +2133,9 @@ function removeParticipant(index) {
   renderLedger();
 }
 
-function placeRatingsMarkup(place, tabelogAttribute = "data-tabelog-url") {
+function placeRatingsMarkup(place) {
   const googleRating = place.rating ? `<span class="place-rating" title="Google 평점">★ ${Number(place.rating).toFixed(1)}</span>` : "";
-  const tabelogRating = place.tabelogRating ? `<span class="tabelog-rating" ${place.tabelogUrl ? `${tabelogAttribute}="${escapeHtml(place.tabelogUrl)}" role="link" tabindex="0" title="타베로그에서 보기" aria-label="타베로그 평점 ${Number(place.tabelogRating).toFixed(1)}, 상세 페이지 열기"` : ""}>${Number(place.tabelogRating).toFixed(1)}</span>` : "";
+  const tabelogRating = place.tabelogRating ? `<span class="tabelog-rating" ${place.tabelogUrl ? `data-tabelog-url="${escapeHtml(place.tabelogUrl)}" role="link" tabindex="0" title="타베로그에서 보기" aria-label="타베로그 평점 ${Number(place.tabelogRating).toFixed(1)}, 상세 페이지 열기"` : ""}>${Number(place.tabelogRating).toFixed(1)}</span>` : "";
   return googleRating || tabelogRating ? `<span class="place-ratings">${googleRating}${tabelogRating}</span>` : "";
 }
 
@@ -2409,9 +2215,7 @@ function renderWishlist() {
   }
   let visiblePlaces = state.wishlist.map((place, index) => ({ place, index })).filter(({ place }) => activeCategory === "전체" || place.category === activeCategory);
   if (wishlistViewMode === "FAVORITES") visiblePlaces = visiblePlaces.filter(({ place }) => place.isFavorite);
-  if (wishlistViewMode === "RATING") visiblePlaces.sort((a, b) => (Number(b.place.rating) || -1) - (Number(a.place.rating) || -1));
-  if (wishlistViewMode === "TABELOG") visiblePlaces.sort((a, b) => (Number(b.place.tabelogRating) || -1) - (Number(a.place.tabelogRating) || -1));
-  if (wishlistViewMode === "HOTEL_DISTANCE") visiblePlaces.sort((a, b) => wishlistHotelMinutes(a.place) - wishlistHotelMinutes(b.place));
+  sortPlaces(visiblePlaces, wishlistViewMode);
   if (!visiblePlaces.length) {
     const emptyMessage = wishlistViewMode === "FAVORITES" ? "이 종류에는 즐겨찾기한 장소가 없습니다." : "이 조건에 맞는 장소가 없습니다.";
     els.wishlist.innerHTML = `<div class="wishlist-empty">${emptyMessage}</div>`;
@@ -2427,7 +2231,7 @@ function renderWishlist() {
     <article class="wishlist-card">
       ${place.photoUri ? `<img class="wishlist-photo" src="${escapeHtml(place.photoUri)}" alt="" loading="lazy" />` : `<div class="wishlist-photo placeholder">${escapeHtml((place.category || "장소").slice(0, 2))}</div>`}
       <div class="wishlist-copy">
-        <button data-wishlist-search="${index}" class="place-link"><strong><span class="place-name">${escapeHtml(place.name)}</span><span class="place-ratings">${place.rating ? `<span class="place-rating">★ ${Number(place.rating).toFixed(1)}</span>` : ""}${place.tabelogRating ? `<span class="tabelog-rating" ${place.tabelogUrl ? `data-tabelog-url="${escapeHtml(place.tabelogUrl)}" role="link" tabindex="0" title="타베로그에서 보기" aria-label="타베로그 평점 ${Number(place.tabelogRating).toFixed(1)}, 상세 페이지 열기"` : ""}>${Number(place.tabelogRating).toFixed(1)}</span>` : ""}</span></strong></button>
+        <button data-wishlist-search="${index}" class="place-link"><strong><span class="place-name">${escapeHtml(place.name)}</span>${placeRatingsMarkup(place)}</strong></button>
         <div class="category-line"><span>${escapeHtml(place.category || "미분류")}</span><button data-category-edit="${index}">수정</button></div>
         <small>${distanceSummary(place)}</small>
         <small class="address-line">${escapeHtml(place.address || "주소 정보 없음")}</small>
@@ -2456,18 +2260,6 @@ function renderWishlist() {
     const place = state.wishlist[Number(button.dataset.wishlistSearch)];
     window.open(googlePlaceUrl(place), "_blank", "noopener");
   }));
-  els.wishlist.querySelectorAll("[data-tabelog-url]").forEach((badge) => {
-    const openTabelog = (event) => {
-      event.stopPropagation();
-      window.open(badge.dataset.tabelogUrl, "_blank", "noopener");
-    };
-    badge.addEventListener("click", openTabelog);
-    badge.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      openTabelog(event);
-    });
-  });
   els.wishlist.querySelectorAll("[data-favorite]").forEach((button) => button.addEventListener("click", () => {
     const place = state.wishlist[Number(button.dataset.favorite)];
     place.isFavorite = !place.isFavorite;
@@ -2485,6 +2277,13 @@ function renderWishlist() {
     saveState();
     render();
   }));
+}
+
+function sortPlaces(items, mode) {
+  const rating = (key) => (a, b) => (Number(b.place[key]) || -1) - (Number(a.place[key]) || -1);
+  if (mode === "RATING") items.sort(rating("rating"));
+  if (mode === "TABELOG") items.sort(rating("tabelogRating"));
+  if (mode === "HOTEL_DISTANCE") items.sort((a, b) => wishlistHotelMinutes(a.place) - wishlistHotelMinutes(b.place));
 }
 
 function wishlistHotelMinutes(place) {
@@ -2569,10 +2368,7 @@ function renderRouteCandidates() {
     const currentPlaceId = state.stops[replacementTargetStopIndex]?.placeId;
     visibleFavorites = visibleFavorites.filter(({ place }) => !currentPlaceId || place.placeId !== currentPlaceId);
   }
-  if (candidateViewMode === "FAVORITES") visibleFavorites = visibleFavorites.filter(({ place }) => place.isFavorite);
-  if (candidateViewMode === "RATING") visibleFavorites.sort((a, b) => (Number(b.place.rating) || -1) - (Number(a.place.rating) || -1));
-  if (candidateViewMode === "TABELOG") visibleFavorites.sort((a, b) => (Number(b.place.tabelogRating) || -1) - (Number(a.place.tabelogRating) || -1));
-  if (candidateViewMode === "HOTEL_DISTANCE") visibleFavorites.sort((a, b) => wishlistHotelMinutes(a.place) - wishlistHotelMinutes(b.place));
+  sortPlaces(visibleFavorites, candidateViewMode);
   const movableCount = state.stops.filter((stop) => !stop.isFixed).length;
   els.routeCandidates.innerHTML = visibleFavorites.map(({ place, index }) => `
     <article class="route-candidate" data-route-candidate-search="${index}" role="link" tabindex="0" aria-label="${escapeHtml(place.name)} Google 지도에서 보기">
@@ -2607,25 +2403,13 @@ function renderRouteCandidates() {
   els.routeCandidates.querySelectorAll("[data-route-candidate-search]").forEach((card) => {
     const openPlace = () => window.open(googlePlaceUrl(state.wishlist[Number(card.dataset.routeCandidateSearch)]), "_blank", "noopener");
     card.addEventListener("click", (event) => {
-      if (event.target.closest("button, select, option, [data-tabelog-url]")) return;
+      if (event.target.closest("button, select, option")) return;
       openPlace();
     });
     card.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       openPlace();
-    });
-  });
-  els.routeCandidates.querySelectorAll("[data-tabelog-url]").forEach((badge) => {
-    const openTabelog = (event) => {
-      event.stopPropagation();
-      window.open(badge.dataset.tabelogUrl, "_blank", "noopener");
-    };
-    badge.addEventListener("click", openTabelog);
-    badge.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      openTabelog(event);
     });
   });
 }
@@ -2655,10 +2439,8 @@ async function replaceStopFromWishlist(wishlistIndex, stopIndex) {
 function hotelCandidates() {
   const seen = new Set();
   return [...state.days.flatMap((day) => day.stops), ...state.wishlist].filter((place) => {
-    if (!place?.name || !place?.location || place.isCustom) return false;
-    const key = place.placeId || `${place.name}:${place.location.lat}:${place.location.lng}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
+    if (!place?.name || !place?.location || place.isCustom || seen.has(placeKey(place))) return false;
+    seen.add(placeKey(place));
     return true;
   });
 }
@@ -2678,27 +2460,13 @@ async function saveHotelAndAddReturn(event) {
   const hotel = candidates[Number(els.hotelSelect.value)];
   if (!hotel) return;
   state.selectedHotel = normalizeSelectedHotel(hotel);
-  state.wishlist.forEach((place) => {
-    if (place.distanceInfo) place.distanceInfo = { ...place.distanceInfo, hotelMinutes: null, hotelMeters: null };
-  });
+  state.wishlist.forEach((place) => { if (place.distanceInfo?.region === "OSAKA") place.distanceInfo = null; });
   els.hotelDialog.close();
   await addHotelReturn();
   if (mapsReady) enrichMissingWishlistInfo();
 }
 
 function bindItineraryEvents() {
-  els.itinerary.querySelectorAll("[data-stop-tabelog-url]").forEach((badge) => {
-    const openTabelog = (event) => {
-      event.stopPropagation();
-      window.open(badge.dataset.stopTabelogUrl, "_blank", "noopener");
-    };
-    badge.addEventListener("click", openTabelog);
-    badge.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      openTabelog(event);
-    });
-  });
   els.itinerary.querySelectorAll("[data-action]").forEach((element) => {
     if (element.dataset.action === "alternative-add") {
       element.addEventListener("click", () => openCandidateDialog(Number(element.dataset.index)));
@@ -2952,17 +2720,6 @@ function bindStopReordering() {
   });
 }
 
-function normalizeManualTime(value) {
-  const digits = String(value || "").trim().replace(/[^0-9]/g, "");
-  if (!digits) return "";
-  const padded = digits.padStart(4, "0");
-  if (padded.length !== 4) return "";
-  const hours = Number(padded.slice(0, 2));
-  const minutes = Number(padded.slice(2));
-  if (hours > 23 || minutes > 59) return "";
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
 function googlePlaceUrl(place) {
   if (place?.googleMapsURI) return place.googleMapsURI;
   const query = [place?.name, place?.address].filter(Boolean).join(" ");
@@ -2977,31 +2734,9 @@ function manualTimeToTimeline(value, currentClock) {
   return minutes;
 }
 
-async function optimizeNearest() {
-  if (state.stops.length < 3) return;
-  const fixedStart = state.stops.filter((stop, index) => stop.isFixed && index < state.stops.findIndex((item) => !item.isFixed));
-  const fixedEnd = state.stops.filter((stop) => stop.fixedRole === "airport_departure");
-  const movable = state.stops.filter((stop) => !fixedStart.includes(stop) && !fixedEnd.includes(stop));
-  if (!fixedStart.length) fixedStart.push(movable.shift());
-  const remaining = [...movable];
-  const ordered = [...fixedStart];
-  while (remaining.length) {
-    const current = ordered.at(-1).location;
-    remaining.sort((a, b) => straightDistance(current, a.location) - straightDistance(current, b.location));
-    ordered.push(remaining.shift());
-  }
-  ordered.push(...fixedEnd);
-  state.stops = ordered;
-  await calculateLegs(); saveState(); render(); drawMap();
-}
-
 async function drawMap() {
-  if (!mapsReady) return;
-  await drawMap2d(++mapDrawVersion);
-}
-
-async function drawMap2d(drawVersion) {
-  if (!map2d) return;
+  if (!mapsReady || !map2d) return;
+  const drawVersion = ++mapDrawVersion;
   const { AdvancedMarkerElement } = await google.maps.importLibrary("marker");
   if (drawVersion !== mapDrawVersion) return;
   map2dOverlays.forEach((overlay) => {
@@ -3043,7 +2778,7 @@ async function drawMap2d(drawVersion) {
     map2dOverlays.push(line);
     route.path.forEach((point) => bounds.extend(point));
   });
-  const mapStops = state.stops.filter((stop, index) => !stop.isCustom && !state.mapHiddenKeys.includes(mapStopKey(stop, index)));
+  const mapStops = visibleMapStops();
   if (mapStops.length === 1) {
     map2d.setCenter(mapStops[0].location);
     map2d.setZoom(16);
@@ -3057,4 +2792,4 @@ function formatMinutes(minutes) { return minutes < 60 ? `${minutes}분` : `${Mat
 function timeToMinutes(time) { const [h, m] = time.split(":").map(Number); return h * 60 + m; }
 function formatClock(minutes) { return `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`; }
 function straightDistance(a, b) { const x = (a.lat - b.lat) * 111000; const y = (a.lng - b.lng) * 91000; return Math.hypot(x, y); }
-function escapeHtml(value) { const div = document.createElement("div"); div.textContent = value; return div.innerHTML; }
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }

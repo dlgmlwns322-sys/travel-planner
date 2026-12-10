@@ -1,7 +1,3 @@
--- 여행플래너: 일정 목록 버전(서버 발급) + 한 번에 불러오기. Supabase 월 전송량 절약용 (2026-09-25).
--- 1) 저장할 때 일정 목록(p_stops)이 실제로 바뀐 경우에만 목록을 교체하고 stops_version을 1 올린다.
--- 2) namba_load_trip: 여행·버전·일정 목록을 같은 시점에서 한 번에 돌려준다.
---    호출자가 이미 가진 버전과 같으면 일정 목록(약 240KB)은 빼고 돌려준다.
 begin;
 
 alter table public.namba_trips add column if not exists stops_version bigint not null default 0;
