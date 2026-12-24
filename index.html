@@ -2,17 +2,22 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>오사카 여행 &gt; 여행플래너</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" media="(min-width: 801px)" />
+    <link rel="stylesheet" href="styles.css" media="(min-width: 801px)" />
+    <link rel="stylesheet" href="mobile.css" media="(max-width: 800px)" />
+    <link rel="modulepreload" href="mobile.js" media="(max-width: 800px)" />
+    <link rel="modulepreload" href="logic.js" media="(max-width: 800px)" />
+    <link rel="modulepreload" href="pc.js" media="(min-width: 801px)" />
     <script src="config.local.js"></script>
     <script src="supabase.local.js"></script>
     <script type="module" src="app.js"></script>
   </head>
   <body>
+    <main id="mobile"></main>
+    <div id="mobileToast" role="status"></div>
+    <dialog id="mobileConfirm"></dialog>
     <main class="app-shell list-mode">
       <aside class="planner-panel">
         <header class="brand-row">
