@@ -53,7 +53,6 @@ window.addEventListener("online", () => { if (cloudSaveFailed) saveToCloud(); })
 const pcShell = document.querySelector(".app-shell");
 pcShell.inert = Boolean(activeTripId);
 const tripReady = bootSupabase().finally(() => { pcShell.inert = false; });
-tripReady.then(() => activeTripId || fillMissingPlaces());
 
 async function startUi() {
   const small = narrow.matches;
@@ -62,7 +61,10 @@ async function startUi() {
   ui = loaded;
   if (ui.initMap) needMaps().then(paintRoute);
   showRoute();
+  tripReady.then(() => { if (!activeTripId || cloudReady) fillMissingPlaces(); });
 }
+
+const showsRoute = () => Boolean(ui?.drawMap);
 
 function paint() {
   ui?.render();
@@ -181,6 +183,7 @@ async function refreshRoute() {
 }
 
 async function showRoute() {
+  if (!showsRoute()) return paint();
   const version = ++legCalculationVersion;
   state.legs = readyLegs(state.stops);
   paintRoute();
@@ -867,16 +870,18 @@ async function refreshHotelDistances() {
 
 const requested = new Set();
 
+const lacksDistance = (place) => showsRoute() && !place.distanceInfo;
+
 async function fillMissingPlaces() {
   const keyOf = (place) => place.placeId || place.name;
-  const places = state.wishlist.filter((place) => (!place.placeDetailsChecked || !place.distanceInfo) && !requested.has(keyOf(place)));
+  const places = state.wishlist.filter((place) => (!place.placeDetailsChecked || lacksDistance(place)) && !requested.has(keyOf(place)));
   if (!places.length) return;
   const keys = places.map(keyOf);
   keys.forEach((key) => requested.add(key));
   if (!await needMaps()) return;
-  await Promise.all([...places.filter((place) => !place.placeDetailsChecked).map(fillDetails), fillDistances(places.filter((place) => !place.distanceInfo))]);
+  await Promise.all([...places.filter((place) => !place.placeDetailsChecked).map(fillDetails), fillDistances(places.filter(lacksDistance))]);
   places.forEach((place, index) => {
-    if (place.placeDetailsChecked && place.distanceInfo || !state.wishlist.includes(place)) requested.delete(keys[index]);
+    if (place.placeDetailsChecked && !lacksDistance(place) || !state.wishlist.includes(place)) requested.delete(keys[index]);
   });
   saveState();
   paint();
@@ -1191,13 +1196,13 @@ function googlePlaceUrl(place) {
 }
 
 function formatDistance(meters) { return meters < 1000 ? `${Math.round(meters)}m` : `${(meters / 1000).toFixed(1)}km`; }
-function straightDistance(a, b) { const x = (a.lat - b.lat) * 111000; const y = (a.lng - b.lng) * 91000; return Math.hypot(x, y); }
+function straightDistance(a, b) { const x = (a.lat - b.lat) * 111000; const y = (a.lng - b.lng) * 111000 * Math.cos(a.lat * Math.PI / 180); return Math.hypot(x, y); }
 function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 
 export {
   state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
   saveState, saveToCloud, switchDay, needMaps, setCategory, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, setCloudUi, setMapStatus,
   findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, placeMeta, inferCategory, refreshHotelDistances, fillMissingPlaces,
-  legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel,
+  legOrigin, legDestination, chooseRecommendedRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
 };

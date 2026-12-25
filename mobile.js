@@ -1,7 +1,7 @@
 import {
-  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, refreshRoute, refreshHotelDistances, bootSupabase,
+  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, refreshRoute, bootSupabase,
   shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
-  fillMissingPlaces, legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, moveInsertionBounds, normalizeSelectedHotel,
+  fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
 } from "./app.js";
 import { GROUPS, groupOf, kindOf, openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
@@ -188,7 +188,7 @@ function closeStop() {
 
 const metersTo = (place) => {
   const hotel = getHotelStop();
-  return place.distanceInfo?.hotelMeters || (hotel ? estimateWalkingRoute(hotel, place).meters : null);
+  return hotel ? straightDistance(hotel.location, place.location) : null;
 };
 const kindLine = (place, meters) => escapeHtml(kindOf(place.category)) + (meters ? `, ${formatDistance(meters)}` : "");
 const takesCard = (place) => place.acceptsCashOnly === true ? false : place.acceptsCreditCards ?? null;
@@ -290,11 +290,7 @@ function legMeters(index) {
   const stop = state.stops[index];
   const from = legOrigin(state.stops, index) || getHotelStop();
   const to = legDestination(stop);
-  if (!from || !to.location) return 0;
-  const leg = index ? state.legs[index - 1] : null;
-  const route = leg && !leg.isLoading ? chooseRecommendedRoute(leg) : null;
-  const fromHotel = !stop.isCustom && isSamePlace(from, getHotelStop()) && savedPlace(placeKey(stop))?.distanceInfo?.hotelMeters;
-  return route?.meters || fromHotel || estimateWalkingRoute(from, to).meters;
+  return from && to.location ? straightDistance(from.location, to.location) : 0;
 }
 
 function planView() {
@@ -447,12 +443,11 @@ async function chooseTown(town) {
 }
 
 function setHotel(place) {
-  const changed = change(() => {
+  return change(() => {
     state.selectedHotel = normalizeSelectedHotel(place);
+    state.wishlist.forEach((saved) => { saved.distanceInfo = null; });
     state.days.forEach((day) => { day.stops = day.stops.map((stop) => stop.isHotel ? { ...hotelStop(place), stayMinutes: stop.stayMinutes } : { ...stop, distanceInfo: null }); });
   });
-  if (changed) refreshHotelDistances();
-  return changed;
 }
 
 function setStart(dayIndex, stop) {
