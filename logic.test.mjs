@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, openHours, josa, mergeTrip, removeDay, tripLook, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, removeDay, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -26,6 +26,17 @@ assert.deepEqual(withoutCopies({ category: "", photoUri: "a", rating: null }), {
 assert.equal(groupOf({ category: "우동", group: "쇼핑" }), "쇼핑");
 assert.deepEqual(["라멘", "카페", "온천", "상점가", "미분류", "", undefined, "숙소", "구로몬 시장"].map((category) => groupOf({ category })), ["맛집", "카페", "관광", "쇼핑", "기타", "기타", "기타", "기타", "쇼핑"]);
 assert.equal(kindOf("미분류"), "기타");
+
+const naver = {
+  "": ["미분류", "기타"], "음식점>카페,디저트": ["카페", "카페"], "카페,디저트>베이커리": ["베이커리", "카페"], "음식점>한식": ["한식", "맛집"], "한식>돼지고기구이": ["돼지고기구이", "맛집"], "음식점>육류,고기요리": ["고기요리", "맛집"],
+  "음식점>일식>일본식라면": ["라멘", "맛집"], "술집>이자카야": ["이자카야", "맛집"], "도시락,컵밥>다이어트,샐러드": ["다이어트", "맛집"], "숙박>펜션": ["숙소", "기타"], "항공>공항": ["공항", "기타"], "항공>항공사": ["항공사", "기타"],
+  "여행,명소>해수욕장,해변": ["해수욕장", "관광"], "여행,명소>궁궐": ["궁궐", "관광"], "여행,명소>관람,체험": ["체험", "관광"], "불교>절,사찰": ["절", "관광"], "방탈출카페": ["방탈출카페", "관광"], "스포츠,오락>요트": ["요트", "관광"],
+  "쇼핑,유통>백화점": ["백화점", "쇼핑"], "쇼핑,유통>서점": ["서점", "쇼핑"], "생활,편의>편의점": ["편의점", "쇼핑"], "교통,운수>공영주차장": ["공영주차장", "기타"], "병원,의원>피부과": ["피부과", "기타"],
+};
+for (const [kind, want] of Object.entries(naver)) assert.deepEqual([naverKind(kind).category, groupOf(naverKind(kind))], want);
+assert.equal("group" in naverKind("음식점>카페,디저트"), false);
+assert.deepEqual([["경복궁", "서울특별시"], ["제주 카페", "제주시"], ["제주시 카페", "제주도"], ["카페 부산", "부산광역시"], ["경주빵", "경주시"], ["물회", "여수"]].map((words) => naverQueries(...words)),
+  [["경복궁", "서울특별시 경복궁"], ["제주 카페"], ["제주시 카페"], ["카페 부산"], ["경주빵", "경주시 경주빵"], ["물회", "여수 물회"]]);
 
 const period = (day, from, to) => ({ open: { day, hour: from, minute: 0 }, close: to === undefined ? null : { day, hour: to, minute: 30 } });
 assert.equal(openHours(null, 1), null);

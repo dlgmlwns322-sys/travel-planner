@@ -1,6 +1,6 @@
 import {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, saveAndPaint, bootSupabase,
-  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
+  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
   fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
 } from "./app.js";
@@ -382,22 +382,24 @@ function drawResults() {
     return `<article class="m-result"><button class="m-open" ${open}><span class="m-copy"><b>${escapeHtml(name)}</b><small>${escapeHtml(area)}</small></span></button><button class="m-add" ${open}>선택</button></article>`;
   };
   $(".m-results").innerHTML = search.places.length && mode === "destination" ? `<div class="m-towns">${search.places.map(town).join("")}</div>` : search.places.length
-    ? `<div class="m-info"><span>검색 결과 ${search.places.length}곳</span>${sortMenu(search.sort, ["NEAR", "RATING"], false)}</div>${sortBy(search.places, search.sort).map(row).join("")}`
+    ? `<div class="m-info"><span>검색 결과 ${search.places.length}곳</span>${inKorea() ? "" : sortMenu(search.sort, ["NEAR", "RATING"], false)}</div>${sortBy(search.places, inKorea() ? "NEAR" : search.sort).map(row).join("")}`
     : `<p class="m-hint">${search.message || hint}</p>`;
 }
 
 async function runSearch() {
   const query = search.query;
-  const forTown = currentView().mode === "destination";
+  const { mode } = currentView();
+  const forTown = mode === "destination";
+  const byNaver = !forTown && inKorea();
   Object.assign(search, { places: [], message: query && "찾는 중" });
   if (currentView().name === "SEARCH") drawResults();
   if (!query) return;
   let next;
   try {
-    const found = await needMaps() && await (forTown ? findDestinations(query) : findPlaces(query, ["rating"]));
+    const found = byNaver ? await findNaverPlaces(query, mode === "start") : await needMaps() && await (forTown ? findDestinations(query) : findPlaces(query, ["rating"]));
     next = !found ? { message: "지도 연결이 안 돼서 지금은 찾을 수 없어요" } : {
       message: "찾는 곳이 없어요",
-      places: forTown ? found : found.filter((source) => source.location).map((source) => ({
+      places: forTown || byNaver ? found : found.filter((source) => source.location).map((source) => ({
         source, placeId: source.id, name: source.displayName || "이름 없음", address: source.formattedAddress || "", rating: Number(source.rating) || null,
         location: { lat: source.location.lat(), lng: source.location.lng() }, category: inferCategory(`${query} ${source.displayName || ""}`, source.primaryType),
       })),
@@ -423,7 +425,7 @@ function chooseResult(place) {
   if (!mode) return savePlace(place, `${josa(place.name, "을/를")} 추가했어요`);
   const { source, ...plain } = place;
   const done = mode === "hotel"
-    ? savePlace({ ...plain, category: "숙소" }) && setHotel(plain)
+    ? savePlace({ ...plain, category: "숙소", group: undefined }) && setHotel(plain)
     : setStart(day, { ...plain, stayMinutes: 0, isHotel: false, isFixed: true, fixedRole: null });
   if (done) back();
 }

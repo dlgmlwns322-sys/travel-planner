@@ -12,6 +12,26 @@ export const kindOf = (category) => !category || category === "미분류" ? "기
 
 export const groupOf = ({ group, category }) => group || GROUP_WORDS.find(([, words]) => words.test(category || ""))?.[0] || "맛집";
 
+const NAVER_GROUPS = [
+  ["관광", /^(여행|관람|레저|스포츠|문화|불교)|방탈출|키즈카페/],
+  ["카페", /카페|베이커리/],
+  ["쇼핑", /^(쇼핑|가구)|편의점/],
+  ["맛집", /음식|[한중일양분]식|술집|도시락|뷔페|치킨|피자|레스토랑|요리/],
+];
+const NAVER_KINDS = { 육류: "고기요리", 관람: "체험", 일본식라면: "라멘" };
+
+export function naverKind(kind) {
+  if (!kind) return { category: "미분류" };
+  if (/^숙박/.test(kind)) return { category: "숙소" };
+  const leaf = kind.split(">").at(-1).split(",")[0];
+  const category = NAVER_KINDS[leaf] || leaf;
+  const group = NAVER_GROUPS.find(([, words]) => words.test(kind))?.[0] || "기타";
+  return groupOf({ category }) === group ? { category } : { category, group };
+}
+
+const townOf = (word) => word.replace(/(?<=..)(특별자치도|특별자치시|특별시|광역시|시|군|도)$/, "");
+export const naverQueries = (query, city) => query.split(/\s+/).some((word) => townOf(word) === townOf(city)) ? [query] : [query, `${city} ${query}`];
+
 const OWN_FIELDS = new Set(["placeId", "name", "address", "location", "category"]);
 
 export function withoutCopies(place, saved = {}) {

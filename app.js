@@ -1,7 +1,8 @@
-import { isFree, mergeTrip, tripLook, withoutCopies } from "./logic.js";
+import { isFree, mergeTrip, naverKind, naverQueries, tripLook, withoutCopies } from "./logic.js";
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const SAME_AREA = 200000;
+const NAVER_AREA = 150000;
 const LEDGER_KEYS = ["expenses", "participants", "exchangeRate", "budgets"];
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
 let ui = null;
@@ -657,6 +658,30 @@ async function findPlaces(query, extraFields = []) {
   return searchCache.get(key);
 }
 
+const inKorea = () => state.destination?.country === "KR";
+
+async function askNaver(query) {
+  const key = `naver:${query}`;
+  if (!searchCache.has(key)) {
+    const { data, error } = await supabase.functions.invoke("namba-naver-places", { body: { query } });
+    if (error) throw error;
+    searchCache.set(key, data.places.map(({ name, kind, address, location }) => ({
+      placeId: `naver:${name}:${location.lat},${location.lng}`, name, address, location, ...naverKind(kind),
+      googleMapsURI: `https://map.naver.com/p/search/${encodeURIComponent(`${name} ${address}`)}`, placeDetailsChecked: true,
+    })));
+  }
+  return searchCache.get(key);
+}
+
+async function findNaverPlaces(query, anywhere) {
+  await tripReady;
+  anywhere ||= state.destination.name === "대한민국";
+  const lists = await Promise.all((anywhere ? [query] : naverQueries(query, state.destination.name)).map(askNaver));
+  const places = [...new Map(lists.flat().map((place) => [place.placeId, { ...place }])).values()];
+  const near = places.filter((place) => straightDistance(place.location, tripCenter()) < NAVER_AREA);
+  return anywhere || !near.length ? places : near;
+}
+
 const DETAIL_FIELDS = ["formattedAddress", "location", "googleMapsURI", "photos", "rating", "isReservable", "paymentOptions", "regularOpeningHours"];
 const photoOf = (place) => place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "";
 
@@ -854,7 +879,7 @@ function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) 
 export {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
   saveState, saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
-  findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, fillMissingPlaces,
+  inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, fillMissingPlaces,
   legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
 };
