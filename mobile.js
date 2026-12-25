@@ -4,7 +4,7 @@ import {
   fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
 } from "./app.js";
-import { GROUPS, groupOf, kindOf, openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
+import { GROUPS, groupOf, kindOf, isAirport, pagesTurned,openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
 
 const root = document.querySelector("#mobile");
 const toastBox = document.querySelector("#mobileToast");
@@ -56,6 +56,7 @@ let memo = null;
 let drag = null;
 let pull = null;
 let pulled = false;
+let turning = null;
 let drawWaiting = false;
 let trips = [];
 let infoOpen = "";
@@ -202,8 +203,8 @@ const startOf = (day) => day.stops[0]?.isFixed || day.stops[0]?.isHotel ? day.st
 const hotelStop = (hotel) => ({ ...normalizeSelectedHotel(hotel), isHotel: true, isFixed: true, fixedRole: "hotel" });
 
 function photo(place, soon = false) {
-  const airport = place.category === "공항" || place.fixedRole?.startsWith("airport");
   const hotel = place.category === "숙소" || place.isHotel || place.isHotelReturn;
+  const airport = !hotel && isAirport(place);
   const icon = hotel ? "숙소" : place.isCustom ? "시간" : groupOf(place);
   const own = place.photoUri || (hotel && savedPlace(placeKey(place))?.photoUri);
   const uri = airport ? "img/airport.jpg" : own && !brokenPhotoUris.has(own) ? own : hotel ? "img/hotel.jpg" : "";
@@ -634,10 +635,9 @@ function addStops(dayIndex, stops) {
 }
 
 function putPlaces(places) {
-  const keys = places.map(placeKey);
   const done = change(() => {
     addStops(pickDay, places);
-    picks = picks.filter((key) => !keys.includes(key));
+    picks = [];
     closeStop();
     tab = "PLAN";
     state.activeDay = pickDay;
@@ -657,6 +657,7 @@ const actions = {
   tab(data) {
     if (tab === data.tab && !stack.length) return;
     tab = data.tab;
+    if (tab !== "PLACES") picks = [];
     ordering = false;
     infoOpen = "";
     closeStop();
@@ -932,37 +933,53 @@ root.addEventListener("error", (event) => {
 }, true);
 
 root.addEventListener("pointerdown", (event) => {
-  const strip = event.pointerType === "mouse" && event.button === 0 && event.target.closest(".m-tabs, .m-days, .m-pills, .m-pager");
+  if (!event.isPrimary) return;
+  const strip = event.button === 0 && event.target.closest(event.pointerType === "mouse" ? ".m-tabs, .m-days, .m-pills, .m-pager" : ".m-pager");
   pulled = false;
-  pull = strip ? { strip, x: event.clientX, left: strip.scrollLeft } : null;
+  pull = strip ? { strip, x: event.clientX, y: event.clientY, trail: [] } : null;
 });
 
 root.addEventListener("dragstart", (event) => { if (pull) event.preventDefault(); });
 
 addEventListener("pointermove", (event) => {
-  if (!pull) return;
+  if (!pull || !event.isPrimary) return;
   const moved = event.clientX - pull.x;
-  if (!pulled && Math.abs(moved) < 5) return;
+  pull.trail.push({ x: event.clientX, time: event.timeStamp });
+  if (!pulled) {
+    if (Math.abs(moved) < Math.max(5, Math.abs(event.clientY - pull.y))) return;
+    pull.left = pull.strip.scrollLeft;
+    pull.from = turning?.strip === pull.strip ? turning.target : pull.left;
+    turning = null;
+  }
   pulled = true;
   pull.strip.style.scrollSnapType = "none";
   pull.strip.scrollLeft = pull.left - moved;
 });
 
+root.addEventListener("touchmove", (event) => { if (pull && pulled && event.cancelable) event.preventDefault(); }, { passive: false });
+
 for (const type of ["pointerup", "pointercancel"]) {
   addEventListener(type, (event) => {
-    if (pulled && pull?.strip.matches(".m-pager")) turnPage(pull, event.clientX - pull.x);
+    if (!event.isPrimary) return;
+    if (pulled && pull?.strip.matches(".m-pager")) turnPage(pull, type === "pointerup" ? event.clientX : pull.x, event.timeStamp);
     pull = null;
   });
 }
 
-function turnPage({ strip, left }, moved) {
+function turnPage({ strip, from, x, trail }, end, now) {
   const width = strip.clientWidth;
-  const turn = Math.abs(moved) > 40 ? -Math.sign(moved) : 0;
-  const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(left / width) + turn) * width));
-  const snap = () => { strip.style.scrollSnapType = ""; };
-  if (Math.abs(strip.scrollLeft - target) < 1) return snap();
-  strip.addEventListener("scrollend", snap, { once: true });
-  strip.scrollTo({ left: target, behavior: "smooth" });
+  const recent = trail.find(({ time }) => now - time < 80);
+  const speed = recent ? (end - recent.x) / Math.max(8, now - recent.time) : 0;
+  const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(from / width) + pagesTurned(end - x, speed, width)) * width));
+  const turn = turning = { strip, target };
+  const snap = () => {
+    if (turning !== turn) return;
+    if (Math.abs(strip.scrollLeft - target) >= 1) return strip.addEventListener("scrollend", snap, { once: true });
+    turning = null;
+    strip.style.scrollSnapType = "";
+  };
+  snap();
+  if (turning) strip.scrollTo({ left: target, behavior: "smooth" });
 }
 
 function moveStop(from, to) {

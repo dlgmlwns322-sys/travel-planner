@@ -61,7 +61,7 @@ dialog:not([open]) { display: none !important; }
 #mobile .m-menu svg { width: 20px; stroke: var(--blue-ink); stroke-width: 2; }
 #mobile .m-menu hr { margin: 6px 14px; }
 
-.m-pager { margin: 0 -20px; scroll-snap-type: x mandatory; }
+.m-pager { margin: 0 -20px; scroll-snap-type: x mandatory; touch-action: pan-y pinch-zoom; }
 .m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 464px; }
 .m-picked-list { padding-top: 14px; }
 .m-place, .m-stop-line, .m-result { display: flex; align-items: center; height: 64px; }

@@ -12,6 +12,16 @@ export const kindOf = (category) => !category || category === "미분류" ? "기
 
 export const groupOf = ({ group, category }) => group || GROUP_WORDS.find(([, words]) => words.test(category || ""))?.[0] || "맛집";
 
+const AIRPORT_NAME = /(공항|空港|airport)(\s*\([^)]*\))?([\s제\d여객국내선]*(터미널|terminal)\s*\d*)?$/i;
+
+export const isAirport = (place) => place.fixedRole?.startsWith("airport") || /공항$/.test(place.category) || (groupOf(place) === "기타" && AIRPORT_NAME.test(place.name));
+
+export function pagesTurned(moved, speed, width) {
+  const reach = moved + speed * 250;
+  if (moved * reach <= 0 || Math.abs(reach) <= 80) return 0;
+  return -Math.sign(moved) * Math.max(1, Math.round(Math.abs(reach) / width));
+}
+
 const NAVER_GROUPS = [
   ["관광", /^(여행|관람|레저|스포츠|문화|불교)|방탈출|키즈카페/],
   ["카페", /카페|베이커리/],

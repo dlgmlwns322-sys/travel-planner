@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, removeDay, tripLook, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -62,6 +62,14 @@ removeDay(state, 1);
 assert.equal(state.days.length, 2);
 assert.deepEqual(state.wishlist, [{ name: "가", placeId: "a" }, { name: "나", placeId: "b" }]);
 assert.deepEqual([{ isCustom: true }, { isCustom: true, customStart: "12:00" }, { name: "가" }].map(isFree), [true, false, false]);
+
+const airports = [["간사이국제공항", "미분류"], ["후쿠오카 공항 국내선 터미널", ""], ["인천국제공항 제1여객터미널", "국제공항"], ["Kansai International Airport (KIX)", "미분류"], ["関西国際空港", "미분류"]];
+const notAirports = [["스타벅스 간사이공항", "카페"], ["김포공항역", "미분류"], ["공항버스터미널", "미분류"], ["도톤보리", "관광"]];
+const airportOf = ([name, category]) => Boolean(isAirport({ name, category }));
+assert.deepEqual([airports.every(airportOf), notAirports.some(airportOf), Boolean(isAirport({ name: "도착", fixedRole: "airport_arrival" }))], [true, false, true]);
+
+assert.deepEqual([[-100, -0.8], [-160, -1.3], [-250, -3], [-330, -5], [250, 3], [-250, 0]].map(([moved, speed]) => pagesTurned(moved, speed, 390)), [1, 1, 3, 4, -3, 1]);
+assert.ok([[-10, -0.2], [-60, 0], [-120, 1]].every(([moved, speed]) => pagesTurned(moved, speed, 390) === 0));
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const { theme_color, background_color } = JSON.parse(read("manifest.json"));
