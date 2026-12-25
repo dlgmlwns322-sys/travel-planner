@@ -98,4 +98,6 @@ export function removeDay(state, index) {
   });
 }
 
+export const isFree = (stop) => Boolean(stop.isCustom && !stop.customStart);
+
 export const isVisit = (stop) => !stop.isFixed && !stop.isHotel && !stop.isHotelReturn && !stop.isCustom;

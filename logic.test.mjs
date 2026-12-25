@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { groupOf, kindOf, openHours, josa, mergeTrip, removeDay, withoutCopies } from "./logic.js";
+import { groupOf, isFree, kindOf, openHours, josa, mergeTrip, removeDay, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -48,4 +48,5 @@ assert.deepEqual(state.budgets, { days: [0, 10, 30], manualDays: [false, true, t
 assert.deepEqual(state.expenses.map((expense) => expense.dayIndex), [-1, 0, -1, 1]);
 assert.deepEqual(state.mapHiddenKeys, ["0:1:a", "1:3:x:1:2"]);
 assert.deepEqual(state.wishlist.map((place) => place.name), ["가", "나"]);
+assert.deepEqual([{ isCustom: true }, { isCustom: true, customStart: "12:00" }, { name: "가" }].map(isFree), [true, false, false]);
 console.log("통과");

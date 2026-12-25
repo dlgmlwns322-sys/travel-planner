@@ -1,4 +1,4 @@
-import { mergeTrip, withoutCopies } from "./logic.js";
+import { isFree, mergeTrip, withoutCopies } from "./logic.js";
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
@@ -36,8 +36,8 @@ const walkCache = new Map();
 const stationCache = new Map();
 const searchCache = new Map();
 state.days.forEach((day) => day.legs.forEach((leg, index) => {
-  const [origin, next] = [day.stops[index], day.stops[index + 1]];
-  if (leg?.walking && !leg.walking.estimated && next && leg.key === routeLegKey(origin, legDestination(next))) walkCache.set(walkKey(origin, legDestination(next)), Promise.resolve(leg.walking));
+  const [origin, next] = [legOrigin(day.stops, index + 1), day.stops[index + 1]];
+  if (leg?.walking && !leg.walking.estimated && origin && next && leg.key === routeLegKey(origin, legDestination(next))) walkCache.set(walkKey(origin, legDestination(next)), Promise.resolve(leg.walking));
 }));
 let cloudReady = false;
 let supabase = null;
@@ -211,7 +211,11 @@ async function showRoute() {
 }
 
 function readyLegs(stops) {
-  return stops.slice(1).map((stop, index) => legCache.get(routeLegKey(stops[index], legDestination(stop))) || (mapsFailed ? null : { isLoading: true }));
+  return stops.slice(1).map((stop, index) => {
+    const origin = legOrigin(stops, index + 1);
+    if (!origin || !legDestination(stop).location) return null;
+    return legCache.get(routeLegKey(origin, legDestination(stop))) || (mapsFailed ? null : { isLoading: true });
+  });
 }
 
 async function bootSupabase() {
@@ -926,10 +930,14 @@ async function calculateLegs() {
   const calculationVersion = ++legCalculationVersion;
   const dayIndex = state.activeDay;
   const stops = [...state.days[dayIndex].stops];
-  const legs = await Promise.all(stops.slice(1).map((stop, index) => computeLeg(stops[index], stop)));
+  const legs = await Promise.all(stops.slice(1).map((stop, index) => computeLeg(legOrigin(stops, index + 1), stop)));
   if (calculationVersion !== legCalculationVersion) return false;
   state.days[dayIndex].legs = legs;
   return true;
+}
+
+function legOrigin(stops, index) {
+  return stops.slice(0, index).findLast((stop) => !isFree(stop));
 }
 
 function legDestination(stop) {
@@ -937,7 +945,7 @@ function legDestination(stop) {
 }
 
 async function computeLeg(origin, destinationStop) {
-  if (destinationStop.isCustom && !destinationStop.startLocation) return null;
+  if (!origin || (destinationStop.isCustom && !destinationStop.startLocation)) return null;
   const destination = legDestination(destinationStop);
   const key = routeLegKey(origin, destination);
   if (legCache.has(key)) return legCache.get(key);
@@ -1173,6 +1181,6 @@ export {
   state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
   saveState, saveToCloud, switchDay, needMaps, setCategory, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, setCloudUi, setMapStatus,
   findPlaces, DETAIL_FIELDS, placeDetails, placeMeta, inferCategory, refreshHotelDistances, fillMissingPlaces,
-  legDestination, chooseRecommendedRoute, estimateWalkingRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
+  legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, DEFAULT_CENTER,
 };

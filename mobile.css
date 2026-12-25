@@ -3,7 +3,8 @@
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; -webkit-tap-highlight-color: transparent; }
 .app-shell, .sync-toast, dialog:not([open]) { display: none !important; }
-#mobile { min-height: 100dvh; padding: calc(8px + env(safe-area-inset-top)) 20px calc(152px + env(safe-area-inset-bottom)); overflow-x: clip; }
+#mobile { min-height: 100dvh; padding: calc(8px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom)); overflow-x: clip; }
+#mobile:has(.m-bar) { padding-bottom: calc(208px + env(safe-area-inset-bottom)); }
 #mobile :is(h1, h2, h3, p), #mobileConfirm p { margin: 0; }
 #mobile :is(button, input), #mobileToast button, #mobileConfirm button { margin: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; text-align: left; touch-action: manipulation; }
 #mobile :is(button, a, input):focus-visible { outline: 2px solid var(--blue-ink); outline-offset: 2px; }
@@ -45,8 +46,11 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-tabs + .m-info { padding: 11px 0 20px; }
 .m-info > * { padding: 7px 0 5px; }
 .m-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-info > span + span { flex: none; }
-#mobile .m-info > button { padding: 7px 0 5px; }
+#mobile .m-info > button { flex: none; margin: -8px 0; padding: 15px 0 13px; }
+#mobile .m-order { color: var(--ink); font-weight: 600; }
+.m-from { display: flex; min-width: 0; white-space: pre; }
+.m-from > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.m-from > span + span { flex: none; }
 #mobile .m-sort > button { display: flex; align-items: center; gap: 3px; margin: -8px 0; padding: 8px 0; }
 #mobile .m-sort .m-down { height: 20px; }
 .m-menu { position: absolute; z-index: 3; top: 42px; right: 0; width: 162px; padding: 8px 0; border-radius: 12px; background: #fff; box-shadow: 0 6px 24px rgba(30, 33, 38, .16); }
@@ -54,24 +58,27 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobile .m-menu svg { width: 20px; stroke: var(--blue-ink); stroke-width: 2; }
 #mobile .m-menu hr { margin: 6px 14px; }
 
-.m-pager { gap: 10px; margin: 0 -20px; padding: 0 20px; scroll-snap-type: x mandatory; }
-.m-page { flex: none; width: 324px; margin-left: -20px; padding-left: 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 416px; }
+.m-pager { margin: 0 -20px; scroll-snap-type: x mandatory; }
+.m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 376px; }
+.m-picked-list { padding-top: 14px; }
 .m-place, .m-stop-line, .m-result { display: flex; align-items: center; height: 64px; }
-.m-place + .m-place, .m-result + .m-result { margin-top: 24px; }
-#mobile .m-check { position: relative; flex: none; width: 26px; height: 26px; margin-right: 10px; border: 1.5px solid #c9cdd3; border-radius: 50%; color: #fff; font-size: 14px; font-weight: 600; line-height: 20px; text-align: center; }
-.m-check::after { position: absolute; inset: -20px -5px -20px -20px; content: ""; }
+.m-place + .m-place { margin-top: 14px; }
+.m-result + .m-result { margin-top: 21px; }
+#mobile .m-check { position: relative; flex: none; width: 26px; height: 26px; margin-left: 10px; border: 1.5px solid #c9cdd3; border-radius: 50%; color: #fff; font-size: 14px; font-weight: 600; line-height: 20px; text-align: center; }
+.m-check::after { position: absolute; inset: -20px -20px -20px -10px; content: ""; }
 #mobile .m-check.on { border-color: var(--blue); background: var(--blue); }
 #mobile .m-open { display: flex; flex: 1; align-items: center; min-width: 0; }
-.m-photo { display: grid; flex: none; place-items: center; width: 64px; height: 64px; overflow: hidden; border-radius: 12px; background: var(--soft); }
+.m-photo { display: grid; flex: none; place-items: center; width: 56px; height: 56px; overflow: hidden; border-radius: 12px; background: var(--soft); }
 .m-photo img { width: 100%; height: 100%; object-fit: cover; }
 .m-copy { display: grid; flex: 1; gap: 4px; min-width: 0; margin-left: 10px; }
-.m-copy b, .m-name button:first-child { overflow: hidden; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap; }
-.m-copy small { display: flex; align-items: center; color: var(--gray); font-size: 14px; line-height: 20px; white-space: nowrap; }
+.m-copy b, .m-name button:first-child { overflow: hidden; font-size: 15px !important; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap; }
+.m-copy small { display: flex; align-items: center; color: var(--gray); font-size: 13px; line-height: 20px; white-space: nowrap; }
 .m-copy small i { margin-left: 8px; font-style: normal; }
 .m-copy > button { min-width: 0; }
 .m-copy > button b { display: block; }
-#mobile .m-kind { display: flex; align-items: center; gap: 4px; margin: -2px 0 -14px; padding: 2px 10px 14px 0; color: var(--blue-ink); font-size: 14px; line-height: 20px; }
-#mobile .m-kind .m-next { width: 7px; height: 18px; stroke: var(--blue-ink); }
+#mobile .m-kind { display: flex; align-items: center; gap: 4px; margin: -2px 0 -14px; padding: 2px 10px 14px 0; color: var(--gray); font-size: 13px; line-height: 20px; }
+#mobile .m-meta .m-kind { font-size: 14px; }
+#mobile .m-kind .m-next { width: 6px; height: 16px; stroke: #b4b9c0; }
 .m-star { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 20px; }
 #mobile .m-star svg { width: 14px; height: 14px; fill: #f5b301; stroke: none; }
 #mobile .m-tabelog svg { fill: #f0609a; }
@@ -81,21 +88,25 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-empty { padding-top: 34vh; color: var(--gray); font-size: 14px; line-height: 20px; text-align: center; }
 .m-empty b { display: block; margin-bottom: 6px; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 22px; }
 
-.m-foot { position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; border-top: 1px solid var(--line); background: #fff; padding-bottom: env(safe-area-inset-bottom); }
+.m-foot { position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; background: #fff; padding-bottom: env(safe-area-inset-bottom); }
+.m-nav, .m-bar { border-top: 1px solid var(--line); }
 .m-nav { display: flex; }
 #mobile .m-nav button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; height: 75px; color: var(--gray); font-size: 12px; line-height: 16px; }
 #mobile .m-nav .on { color: var(--ink); }
 #mobile .m-nav .on svg { stroke: var(--ink); }
-.m-bar { padding: 15px 20px calc(20px + env(safe-area-inset-bottom)); }
-.m-bar p { margin-bottom: 12px !important; overflow: hidden; color: var(--gray); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.m-bar { --button: 44px; padding: 9px 20px 10px; }
+.m-bar-row { display: flex; align-items: center; height: 36px; margin: 0 -20px 8px; }
+#mobile .m-see { flex: none; padding: 8px 20px 8px 12px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.m-bar p { flex: 1; min-width: 0; padding-left: 20px; overflow: hidden; color: var(--gray); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .m-days { gap: 8px; margin: 0 -20px; padding: 0 20px; }
-.m-bar .m-days { margin-bottom: 12px; }
+.m-bar .m-days { flex: 1; min-width: 0; margin: 0; }
 #mobile .m-box-button { flex: none; height: 36px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 10px; background: #fff; }
 #mobile .m-box-button.on { border-color: var(--blue-ink); color: var(--blue-ink); background: var(--blue-soft); font-weight: 600; }
 :is(#mobile, #mobileConfirm) :is(.m-main, .m-danger, .m-line-button) { display: block; width: 100%; height: var(--button, 50px); border-radius: 12px; color: #fff; background: var(--blue); font-weight: 600; text-align: center; }
 #mobileConfirm .m-danger { background: var(--red); }
 #mobile .m-main:disabled { opacity: .4; }
 :is(#mobile, #mobileConfirm) .m-line-button { border: 1px solid var(--edge); color: var(--ink); background: #fff; }
+.m-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #mobile .m-line-button.m-red { margin-top: 8px; color: var(--red); }
 
 .m-stops { padding-bottom: 28px; }
@@ -107,23 +118,30 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobile .m-memo { position: relative; flex: none; width: 24px; height: 22px; padding: 3px 4px; }
 .m-memo::after { position: absolute; inset: -11px -10px; content: ""; }
 #mobile .m-memo svg { width: 16px; height: 16px; stroke-width: 1.5; }
-#mobile .m-memo.on svg { stroke: var(--blue-ink); }
+#mobile .m-memo.on path:first-child { fill: var(--gray); }
+#mobile .m-memo.on path + path { stroke: #fff; stroke-width: 1.25; }
 #mobile .m-grip { flex: none; width: 44px; height: 64px; margin-right: -5px; padding: 0 0 0 20px; cursor: grab; touch-action: none; }
 .m-panel { margin: 12px 0 0 36px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; line-height: 20px; }
 .m-stop:has(.m-panel) + .m-stop { margin-top: 32px; }
 .m-memo-box { display: flex; align-items: center; gap: 12px; }
 .m-memo-box > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .m-memo-box input { font-size: 16px !important; outline: 0 !important; }
-#mobile .m-panel button:not(.m-blue, .m-choices *) { color: var(--gray); }
-.m-memo-box button, .m-panel-head button, .m-candidate button { flex: none; margin: -12px !important; padding: 12px !important; }
+#mobile .m-memo-box button:not(.m-blue) { color: var(--gray); }
+.m-memo-box button { flex: none; margin: -12px !important; padding: 12px !important; }
 .m-stop-days { gap: 6px; margin: 12px -20px 0; padding: 0 20px 0 56px; }
 #mobile .m-stop-days .m-box-button { padding: 0 10px; }
-.m-panel-head { display: flex; justify-content: space-between; }
-.m-panel-head b { font-weight: 600; }
-.m-candidate { display: flex; align-items: center; margin-top: 14px; }
-.m-panel-head + .m-candidate { margin-top: 20px; }
-.m-candidate span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-candidate small { flex: 1; margin: 0 12px 0 8px; color: var(--gray); font-size: 14px; }
+.m-candidates { padding: 16px 16px 14px; border: 0; background: var(--soft); }
+#mobile .m-candidates h3 { margin: 0 0 14px; color: var(--gray); }
+#mobile .m-panel hr { background: var(--edge); }
+#mobile .m-candidates hr { margin: 14px 0; }
+.m-candidate { display: flex; align-items: center; gap: 12px; }
+.m-candidate + .m-candidate { margin-top: 16px; }
+.m-candidate .m-copy { margin: 0; }
+.m-candidate b { line-height: 22px; }
+#mobile .m-candidate button { position: relative; flex: none; height: 32px; padding: 0 14px; border-radius: 16px; background: #fff; font-weight: 600; }
+.m-candidate button::after { position: absolute; inset: -6px; content: ""; }
+#mobile .m-more { display: flex; align-items: center; gap: 6px; width: 100%; margin: -10px 0; padding: 10px 0; font-weight: 600; }
+#mobile .m-more svg { width: 22px; }
 .m-dragging { user-select: none; -webkit-user-select: none; }
 .m-dragging :is(.m-panel, .m-stop-days) { display: none; }
 .m-dragging .m-stops { padding-bottom: 4px; }
@@ -143,8 +161,8 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 
 .m-result { height: 48px; }
 .m-result .m-copy { margin-left: 0; }
-#mobile .m-add { flex: none; height: 36px; margin-left: 10px; padding: 0 14px; border-radius: 18px; color: var(--blue-ink); background: var(--soft); font-weight: 600; }
-.m-added { flex: none; margin-left: 10px; color: var(--gray); }
+#mobile .m-add { flex: none; min-width: 56px; height: 36px; margin-left: 10px; padding: 0 14px; border-radius: 18px; color: var(--blue-ink); background: var(--soft); font-weight: 600; }
+.m-added { flex: none; min-width: 56px; margin-left: 10px; text-align: center; color: var(--gray); }
 #mobile .m-hint { padding-top: 14px; color: var(--gray); font-size: 14px; line-height: 20px; }
 
 #mobile h3 { margin: 16px 0 8px; font-size: 14px; font-weight: 600; line-height: 20px; }
@@ -156,13 +174,19 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-this .m-row > span:first-child { flex: none; color: var(--gray); }
 .m-row em { display: flex; align-items: center; gap: 8px; min-width: 0; font-style: normal; }
 .m-row em span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-choices { margin: 0 0 12px; padding: 6px 16px; }
-#mobile .m-choices > button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; height: 44px; color: var(--ink); font-size: 16px; line-height: 22px; }
-#mobile .m-choices > .m-more { color: var(--gray); }
-.m-choices .m-days { margin: 10px -16px 8px; padding: 0 16px; font-size: 16px; }
-.m-picked { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--blue); }
+.m-choices { margin: 0 0 12px; padding: 8px 16px; background: var(--soft); }
+#mobile .m-choices > button { display: flex; align-items: center; gap: 12px; width: 100%; height: 56px; }
+#mobile .m-choices > hr { margin: 0; }
+#mobile .m-choices > hr + button { font-weight: 600; }
+.m-choices > hr:first-child, .m-choices .m-days + hr { display: none; }
+.m-choices .m-photo { width: 40px; height: 40px; border-radius: 10px; background: #fff; }
+.m-choices .m-copy { gap: 0; margin: 0; line-height: 22px; }
+.m-choices .m-copy small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.m-choices .m-days { margin: 8px -16px 16px; padding: 0 16px; font-size: 16px; }
+.m-picked { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1.5px solid #c9cdd3; border-radius: 50%; }
+[aria-pressed="true"] > .m-picked { border-color: var(--blue); background: var(--blue); }
 #mobile .m-picked svg { width: 14px; height: 14px; stroke: #fff; stroke-width: 3; }
-.m-form .m-bar { border-color: transparent; }
+.m-form .m-bar { --button: 50px; padding-bottom: 16px; border-color: transparent; }
 .m-form label { display: block; margin-top: 16px; font-size: 14px; font-weight: 600; line-height: 20px; }
 .m-form label + label { margin-top: 32px; }
 #mobile .m-form input { display: block; width: 100%; height: 50px; margin-top: 8px; padding: 0 16px; border-radius: 12px; background: var(--soft); font-size: 16px; font-weight: 400; }
@@ -172,8 +196,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobileToast.on { opacity: 1; pointer-events: auto; transform: none; }
 #mobileToast span { flex: 1; min-width: 0; }
 #mobileToast button { flex: none; margin: -14px -18px; padding: 14px 18px; font-weight: 600; }
-#mobile:is([data-view="SEARCH"], [data-view="TRIP"]) + #mobileToast { bottom: calc(20px + env(safe-area-inset-bottom)); }
-#mobile:has(.m-bar) + #mobileToast { bottom: calc(150px + env(safe-area-inset-bottom)); }
+#mobile:has(.m-bar) + #mobileToast { bottom: calc(200px + env(safe-area-inset-bottom)); }
 #mobileConfirm { --button: 46px; width: min(310px, calc(100vw - 40px)); padding: 20px; border: 0; border-radius: 16px; color: var(--ink); text-align: center; }
 #mobileConfirm::backdrop { background: rgba(30, 33, 38, .5); }
 #mobileConfirm strong { display: block; font-weight: 600; }
@@ -186,8 +209,11 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobileConfirm fieldset label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
 #mobileConfirm fieldset input { position: absolute; inset: 0; margin: 0; opacity: 0; }
 .m-field { display: block; margin-top: 16px; }
-.m-field input:focus-visible { outline: 2px solid var(--blue-ink); }
-.m-field input { display: block; width: 100%; height: 46px; margin-top: 8px; padding: 0 14px; border: 0; border-radius: 12px; color: var(--ink); background: var(--soft); font: inherit; font-size: 16px; font-weight: 400; }
+#mobileConfirm:has(.m-text) { margin-top: 20dvh; }
+:is(.m-field input, .m-text):focus-visible { outline: 2px solid var(--blue-ink); }
+.m-text::placeholder { color: #a0a5ad; opacity: 1; }
+.m-field input, .m-text { display: block; width: 100%; height: 46px; margin-top: 8px; padding: 0 14px; border: 0; border-radius: 12px; color: var(--ink); background: var(--soft); font: inherit; font-size: 16px; font-weight: 400; }
+.m-text { height: 50px; margin-top: 20px; padding: 0 16px; }
 #mobileConfirm div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
 
 @media (min-width: 800.02px) { #mobile, #mobileToast { display: none; } }

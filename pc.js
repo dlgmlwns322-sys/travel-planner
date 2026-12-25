@@ -1,10 +1,11 @@
 import {
   state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, tripReady, saveState, saveToCloud, switchDay, refreshRoute,
   bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, createTrip, setCloudUi, setMapStatus, findPlaces, DETAIL_FIELDS, placeDetails, placeMeta,
-  inferCategory, setCategory, fillMissingPlaces, refreshHotelDistances, chooseRecommendedRoute, mapStopKey, moveInsertionBounds,
+  inferCategory, setCategory, fillMissingPlaces, refreshHotelDistances, legOrigin, chooseRecommendedRoute, mapStopKey, moveInsertionBounds,
   normalizeSelectedHotel, distributeDayBudgets, getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
   DEFAULT_CENTER,
 } from "./app.js";
+import { isFree } from "./logic.js";
 
 document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" }));
 
@@ -488,14 +489,16 @@ function renderRoute() {
         const routeMode = getRecommendedMode(state.legs[index - 1]);
         html += `<div class="leg-row"><div class="leg-metrics walking-only"><div><span>${routeMode === "TRANSIT" ? "대중교통" : "도보"}</span><strong>${route ? formatMinutes(Math.ceil(route.seconds / 60)) : "확인 필요"}</strong></div><div><span>시작 위치까지</span><strong>${route ? formatDistance(route.meters || 0) : "확인 필요"}</strong></div></div></div>`;
       }
-      clock = manualTimeToTimeline(stop.customStart || "12:00", clock);
-      clockKnown = true;
+      if (stop.customStart) {
+        clock = manualTimeToTimeline(stop.customStart, clock);
+        clockKnown = true;
+      }
       html += `<article class="stop-card custom-stop" data-index="${index}">
         <div class="stop-order"><span class="stop-number">${index}</span><button class="stop-move-button" data-action="move" data-index="${index}">수정</button></div>
-        <div class="stop-copy"><strong>${escapeHtml(stop.name || "커스텀 일정")}</strong><small>${escapeHtml(stop.customStart || "--:--")}–${escapeHtml(stop.customEnd || "--:--")} · 시작: ${escapeHtml(stop.startPlaceName || "이전 일정 장소")}</small><small>종료: ${escapeHtml(stop.endPlaceName || "설정 필요")}</small>${stop.note ? `<small>${escapeHtml(stop.note)}</small>` : ""}</div>
+        <div class="stop-copy"><strong>${escapeHtml(stop.name || "커스텀 일정")}</strong>${isFree(stop) ? "" : `<small>${escapeHtml(stop.customStart || "--:--")}–${escapeHtml(stop.customEnd || "--:--")} · 시작: ${escapeHtml(stop.startPlaceName || "이전 일정 장소")}</small><small>종료: ${escapeHtml(stop.endPlaceName || "설정 필요")}</small>`}${stop.note ? `<small>${escapeHtml(stop.note)}</small>` : ""}</div>
         <div class="stop-actions"><button class="custom-edit-button" data-action="custom-edit" data-index="${index}">수정</button><button class="remove-button" data-action="remove" data-index="${index}" aria-label="삭제">×</button></div>
       </article>`;
-      clock = manualTimeToTimeline(stop.customEnd || stop.customStart || "12:00", clock);
+      if (stop.customStart) clock = manualTimeToTimeline(stop.customEnd || stop.customStart, clock);
       return;
     }
     if (index > 0) {
@@ -508,9 +511,10 @@ function renderRoute() {
       const transit = leg?.transit;
       const selected = chooseRecommendedRoute(leg);
       const selectedMinutes = selected ? Math.ceil(selected.seconds / 60) : 0;
-      const transitMapUrl = googleDirectionsUrl(state.stops[index - 1], stop, "TRANSIT");
+      const origin = legOrigin(state.stops, index) || state.stops[index - 1];
+      const transitMapUrl = googleDirectionsUrl(origin, stop, "TRANSIT");
       const routeDistance = selected?.meters || transit?.meters || walking?.meters || 0;
-      const directDistance = straightDistance(state.stops[index - 1].location, stop.location);
+      const directDistance = straightDistance(origin.location, stop.location);
       const selectedDistance = routeDistance || directDistance;
       const walkingIsPractical = walking && walking.seconds <= 20 * 60;
       const needsManualArrival = !transit && !walkingIsPractical;
