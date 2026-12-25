@@ -1,4 +1,4 @@
-import { isFree, mergeTrip, withoutCopies } from "./logic.js";
+import { isFree, mergeTrip, tripLook, withoutCopies } from "./logic.js";
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
@@ -84,10 +84,10 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved?.days) {
       const days = normalizeDays(saved.days);
-      return { tripName: saved.tripName || "오사카 여행", activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), stopsVersion: saved.stopsVersion ?? null, unsavedBase: saved.unsavedBase ?? null };
+      return { tripName: saved.tripName || "오사카 여행", ...tripLook(saved), activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), stopsVersion: saved.stopsVersion ?? null, unsavedBase: saved.unsavedBase ?? null };
     }
   } catch {}
-  return { tripName: "오사카 여행", activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, stopsVersion: null, unsavedBase: null };
+  return { tripName: "오사카 여행", ...tripLook({}), activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, stopsVersion: null, unsavedBase: null };
 }
 
 function normalizeSelectedHotel(value) {
@@ -173,6 +173,7 @@ function sharedStateSignature() {
     (stop.alternatives || []).map((place) => [place.placeId || null, place.name || "", place.address || "", place.category || ""]),
   ];
   return JSON.stringify({
+    trip: [state.tripName, state.startDate, state.tripPhoto],
     days: state.days.map((day) => [day.startTime, day.stops.map(stopFields)]),
     wishlist: state.wishlist.map(stopFields),
     expenses: state.expenses,
@@ -269,9 +270,9 @@ async function shareTrip(pin) {
 }
 
 async function listTrips() {
-  const { data, error } = await supabase.from("namba_trips").select("id,name,updated_at").order("updated_at", { ascending: false });
+  const { data, error } = await supabase.from("namba_trips").select("id,name,updated_at,title:planner_data->>tripName,start:planner_data->>startDate,days:planner_data->dayCount,photo:planner_data->>tripPhoto").order("updated_at", { ascending: false });
   if (error) throw error;
-  return data || [];
+  return (data || []).map(({ title, start, days, photo, ...trip }) => ({ ...trip, name: title || trip.name, days: Number(days) || 1, ...tripLook({ startDate: start, tripPhoto: photo }) }));
 }
 
 function openTrip(tripId) {
@@ -293,7 +294,7 @@ async function joinTrip(tripId, pin) {
   return Boolean(data);
 }
 
-async function createTrip(name, pin) {
+async function createTrip(name, pin, { days = 1, ...look } = {}) {
   const { data, error } = await supabase.rpc("namba_create_trip", { p_name: name, p_start_time: "10:00:00", p_invite_code: pin });
   if (error) throw new Error(error.message || "새 여행을 만들지 못했습니다.");
   const initialized = await supabase.rpc("namba_replace_trip_state", {
@@ -301,8 +302,8 @@ async function createTrip(name, pin) {
     p_start_time: "10:00:00",
     p_planner_data: {
       expenses: [], participants: [], selectedHotel: null,
-      budgets: { total: 0, days: [0, 0], manualDays: [false, false], categories: {}, categoryOrder: [] },
-      mapHiddenKeys: [], mapVisibilityInitialized: false, dayStartTimes: ["10:00"], dayCount: 1,
+      budgets: { total: 0, days: Array(days + 1).fill(0), manualDays: Array(days + 1).fill(false), categories: {}, categoryOrder: [] },
+      mapHiddenKeys: [], mapVisibilityInitialized: false, dayStartTimes: Array(days).fill("10:00"), dayCount: days, tripName: name, ...tripLook(look),
     },
     p_stops: [],
     p_updated_at: new Date().toISOString(),
@@ -347,7 +348,7 @@ async function openSharedTrip(tripId, silent = false) {
   const stopsRows = loaded.data.stops;
   const keptDays = stopsRows ? [] : state.days.map((day) => day.stops);
   const plannerData = loaded.data.planner_data || {};
-  state.tripName = loaded.data.name || state.tripName;
+  Object.assign(state, tripLook(plannerData), { tripName: plannerData.tripName || loaded.data.name || state.tripName });
   const dayIndexOf = (stop) => Math.max(0, Number(stop.planner_meta?.dayIndex) || 0);
   const lastDay = stopsRows ? Math.max(0, ...stopsRows.filter((stop) => stop.planner_meta?.isWishlist !== true).map(dayIndexOf)) : keptDays.findLastIndex((stops) => stops.length);
   const storedDayCount = Math.max(1, Number(plannerData.dayCount) || 0, Array.isArray(plannerData.dayStartTimes) ? plannerData.dayStartTimes.length : 0, lastDay + 1);
@@ -514,6 +515,9 @@ function cloudPayload() {
       }, savedPlaces.has(stop.placeId) ? placeMeta(savedPlaces.get(stop.placeId)) : {}),
   }));
   const plannerData = {
+    tripName: state.tripName,
+    startDate: state.startDate,
+    tripPhoto: state.tripPhoto,
     expenses: state.expenses,
     participants: state.participants,
     selectedHotel: state.selectedHotel,

@@ -10,7 +10,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobile :is(button, input), #mobileToast button, #mobileConfirm button { margin: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; text-align: left; touch-action: manipulation; }
 #mobile :is(button, a, input):focus-visible { outline: 2px solid var(--blue-ink); outline-offset: 2px; }
 #mobile hr { height: 1px; margin: 20px 0; border: 0; background: var(--line); }
-#mobile svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--gray); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+:is(#mobile, #mobileConfirm) svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--gray); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 #mobile .m-down { width: 12px; transition: transform .15s; }
 #mobile .up .m-down { transform: rotate(180deg); }
 #mobile .m-next { width: 8px; }
@@ -23,8 +23,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-head { display: flex; align-items: center; min-height: 44px; margin-bottom: 6px; }
 .m-head h1, #mobile h2 { overflow: hidden; font-size: 22px; font-weight: 600; line-height: 30px; }
 .m-head h1 { flex: 1; text-overflow: ellipsis; white-space: nowrap; }
-#mobile .m-title { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
-#mobile .m-title svg, #mobile .m-back svg { stroke: var(--ink); }
+#mobile .m-back svg { stroke: var(--ink); }
 #mobile .m-back { flex: none; width: 44px; height: 44px; margin: 0 -2px 0 -10px; padding: 10px; }
 .m-head > .m-red { padding: 11px 0 11px 20px !important; }
 
@@ -48,10 +47,11 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-info > * { padding: 7px 0 5px; }
 .m-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mobile .m-info > button { flex: none; margin: -8px 0; padding: 15px 0 13px; }
-#mobile .m-order { color: var(--ink); font-weight: 600; }
-.m-from { display: flex; min-width: 0; white-space: pre; }
-.m-from > :first-child { overflow: hidden; text-overflow: ellipsis; }
-.m-from > span + span { flex: none; }
+.m-from { display: flex; gap: 8px; min-width: 0; white-space: nowrap; }
+#mobile .m-from button { display: flex; align-items: center; gap: 4px; min-width: 0; margin: -12px 0; padding: 12px 0; }
+.m-from button span { overflow: hidden; text-overflow: ellipsis; }
+#mobile .m-from .m-down { height: 20px; }
+.m-from > span { flex: none; }
 #mobile .m-sort { flex: none; }
 #mobile .m-sort > button { display: flex; align-items: center; gap: 3px; margin: -8px 0; padding: 8px 0; }
 #mobile .m-sort .m-down { height: 20px; }
@@ -61,10 +61,10 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobile .m-menu hr { margin: 6px 14px; }
 
 .m-pager { margin: 0 -20px; scroll-snap-type: x mandatory; }
-.m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 434px; }
+.m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 464px; }
 .m-picked-list { padding-top: 14px; }
 .m-place, .m-stop-line, .m-result { display: flex; align-items: center; height: 64px; }
-.m-place + .m-place { margin-top: 10px; }
+.m-place + .m-place { margin-top: 16px; }
 .m-result + .m-result { margin-top: 21px; }
 #mobile .m-check { position: relative; flex: none; width: 26px; height: 26px; margin-left: 10px; border: 1.5px solid #c9cdd3; border-radius: 50%; color: #fff; font-size: 14px; font-weight: 600; line-height: 20px; text-align: center; }
 .m-check::after { position: absolute; inset: -20px -20px -20px -10px; content: ""; }
@@ -167,7 +167,10 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobile .m-hint { padding-top: 14px; color: var(--gray); font-size: 14px; line-height: 20px; }
 
 #mobile h3 { margin: 16px 0 8px; font-size: 14px; font-weight: 600; line-height: 20px; }
-#mobile .m-row + hr { margin: 20px -20px; }
+.m-trips { padding: 8px 0 20px; }
+#mobile .m-trip { width: 100%; }
+#mobile .m-trip + .m-trip { margin-top: 16px; }
+#mobile .m-wide { margin: 20px -20px; }
 #mobile .m-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; height: 48px; }
 .m-row b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .m-row > span { flex: none; }
@@ -178,20 +181,38 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-choices { margin: 0 0 12px; padding: 8px 16px; background: var(--soft); }
 #mobile .m-choices > button { display: flex; align-items: center; gap: 12px; width: 100%; height: 56px; }
 #mobile .m-choices > hr { margin: 0; }
-#mobile .m-choices > hr + button { font-weight: 600; }
-.m-choices > hr:first-child, .m-choices .m-days + hr { display: none; }
+#mobile .m-choices > button:not([aria-pressed]) { font-weight: 600; }
+.m-choices > hr:first-child { display: none; }
+.m-from-box { margin-bottom: 24px; }
 .m-choices .m-photo { width: 40px; height: 40px; border-radius: 10px; background: #fff; }
 .m-choices .m-copy { gap: 0; margin: 0; line-height: 22px; }
 .m-choices .m-copy small { display: block; overflow: hidden; text-overflow: ellipsis; }
-.m-choices .m-days { margin: 8px -16px 16px; padding: 0 16px; font-size: 16px; }
 .m-picked { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1.5px solid #c9cdd3; border-radius: 50%; }
-[aria-pressed="true"] > .m-picked { border-color: var(--blue); background: var(--blue); }
+[aria-pressed="true"] > .m-picked, .m-picked.on { border-color: var(--blue); background: var(--blue); }
 #mobile .m-picked svg { width: 14px; height: 14px; stroke: #fff; stroke-width: 3; }
-.m-form .m-bar { --button: 50px; padding-bottom: 16px; border-color: transparent; }
+:is(.m-form, [data-view="DATES"]) .m-bar { --button: 50px; padding-bottom: 16px; border-color: transparent; }
 .m-form label { display: block; margin-top: 16px; font-size: 14px; font-weight: 600; line-height: 20px; }
 .m-form label + label { margin-top: 32px; }
 #mobile .m-form input { display: block; width: 100%; height: 50px; margin-top: 8px; padding: 0 16px; border-radius: 12px; background: var(--soft); font-size: 16px; font-weight: 400; }
 #mobile .m-form .m-hint { padding-top: 8px; }
+.m-cover { position: relative; }
+.m-cover b { color: var(--blue-ink); font-size: 14px; font-weight: 600; line-height: 20px; }
+:is(#mobile .m-form, #mobileConfirm) .m-cover input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.m-cover:has(:focus-visible) { border-radius: 12px; outline: 2px solid var(--blue-ink); outline-offset: 2px; }
+.m-form .m-cover { display: flex; align-items: center; gap: 12px; width: fit-content; margin-top: 8px; }
+.m-form .m-cover + label { margin-top: 24px; }
+:is(#mobile .m-form, #mobileConfirm) .m-date { display: block; width: 100%; height: 50px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 12px; color: inherit; background: var(--soft); font-family: inherit; font-size: 16px; font-weight: 400; line-height: 22px; text-align: left; }
+:is(#mobile .m-form, #mobileConfirm) .m-date.m-gray { color: var(--gray); }
+.m-week { position: sticky; z-index: 1; top: 0; display: grid; grid-template-columns: repeat(7, 1fr); margin: 0 -20px; padding: 4px 20px 8px; border-bottom: 1px solid var(--line); color: var(--gray); background: #fff; font-size: 14px; line-height: 20px; text-align: center; }
+.m-month { padding: 20px 0 4px; scroll-margin-top: 32px; }
+#mobile .m-month h3 { margin: 0 0 12px; font-size: 16px; line-height: 22px; }
+.m-month div { display: grid; grid-template-columns: repeat(7, 1fr); }
+#mobile .m-day { position: relative; height: 48px; text-align: center; }
+.m-day span { position: relative; display: block; width: 40px; height: 40px; margin: auto; border-radius: 50%; line-height: 40px; }
+.m-day.in::before { position: absolute; inset: 4px 0; background: var(--blue-soft); content: ""; }
+.m-day.first::before { left: 50%; }
+.m-day.last::before { right: 50%; }
+.m-day:is(.first, .last) span { color: #fff; background: var(--blue); font-weight: 600; }
 
 #mobileToast { position: fixed; z-index: 5; right: 20px; bottom: calc(92px + env(safe-area-inset-bottom)); left: 20px; display: flex; align-items: center; gap: 16px; min-height: 50px; padding: 14px 18px; border-radius: 14px; color: #fff; background: var(--ink); opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .15s, transform .15s; }
 #mobileToast.on { opacity: 1; pointer-events: auto; transform: none; }
@@ -216,6 +237,9 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-text::placeholder { color: #a0a5ad; opacity: 1; }
 .m-field input, .m-text { display: block; width: 100%; height: 46px; margin-top: 8px; padding: 0 14px; border: 0; border-radius: 12px; color: var(--ink); background: var(--soft); font: inherit; font-size: 16px; font-weight: 400; }
 .m-text { height: 50px; margin-top: 20px; padding: 0 16px; }
+#mobileConfirm .m-cover { display: grid; gap: 8px; justify-items: center; margin-top: 20px; }
+#mobileConfirm .m-cover .m-photo { width: 72px; height: 72px; }
+.m-cover ~ .m-field input { height: 50px; padding: 0 16px; }
 #mobileConfirm div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
 
 @media (min-width: 800.02px) { #mobile, #mobileToast { display: none; } }

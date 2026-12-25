@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { groupOf, isFree, kindOf, openHours, josa, mergeTrip, removeDay, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, openHours, josa, mergeTrip, removeDay, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -34,6 +34,13 @@ assert.deepEqual(openHours({ periods: [1, 2, 3, 4, 5].flatMap((day) => [period(d
 assert.equal(openHours({ periods: [period(1, 11, 22)] }, 2).time, "오늘 휴무");
 
 assert.deepEqual([josa("본점", "을/를"), josa("와나카", "을/를"), josa("본점", "으로/로"), josa("호텔", "으로/로"), josa("GOKAN", "을/를")], ["본점을", "와나카를", "본점으로", "호텔로", "GOKAN를"]);
+
+assert.deepEqual([addDays("2027-01-30", 3), addDays("2028-02-28", 1), addDays("2027-01-01", -1)], ["2027-02-02", "2028-02-29", "2026-12-31"]);
+assert.deepEqual([daysBetween("2027-01-14", "2027-01-16"), daysBetween("2026-12-31", "2027-01-01")], [2, 1]);
+assert.deepEqual([["2027-01-14", 3], ["2027-01-30", 4], ["2026-12-31", 2], ["2027-01-14", 1]].map((trip) => dateText(...trip)), ["1월 14일 ~ 16일", "1월 30일 ~ 2월 2일", "12월 31일 ~ 1월 1일", "1월 14일"]);
+assert.deepEqual([monthOf("2027-01-14"), monthOf("2028-02-01")], [{ title: "2027년 1월", first: "2027-01-01", weekday: 5, days: 31 }, { title: "2028년 2월", first: "2028-02-01", weekday: 2, days: 29 }]);
+assert.deepEqual(tripLook({ startDate: "2027-01-14", tripPhoto: "data:image/jpeg;base64,/9j/AA==" }), { startDate: "2027-01-14", tripPhoto: "data:image/jpeg;base64,/9j/AA==" });
+assert.deepEqual([{}, { startDate: "2027-13-40", tripPhoto: "https://x.test/a.jpg" }, { startDate: 5, tripPhoto: "data:image/svg+xml,x" }].map(tripLook), Array(3).fill({ startDate: null, tripPhoto: "" }));
 
 const state = {
   days: [{ stops: [] }, { stops: [{ name: "호텔", isHotel: true }, { name: "가", placeId: "a", alternatives: [] }, { name: "나", placeId: "b" }, { name: "자유", isCustom: true }] }, { stops: [] }],

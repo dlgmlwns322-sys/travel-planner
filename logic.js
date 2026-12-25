@@ -78,6 +78,27 @@ export function josa(word, pair) {
   return word + (final && !(closed === "으로" && final === 8) ? closed : open);
 }
 
+const DAY = 86400000;
+export const addDays = (date, count) => new Date(Date.parse(date) + count * DAY).toISOString().slice(0, 10);
+export const daysBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / DAY;
+
+export function dateText(start, count) {
+  const [from, to] = [start, addDays(start, count - 1)].map((date) => date.split("-").map(Number));
+  const text = `${from[1]}월 ${from[2]}일`;
+  return count === 1 ? text : `${text} ~ ${from[1] === to[1] ? "" : `${to[1]}월 `}${to[2]}일`;
+}
+
+export function monthOf(date) {
+  const [year, month] = date.split("-").map(Number);
+  const first = `${date.slice(0, 7)}-01`;
+  return { title: `${year}년 ${month}월`, first, weekday: new Date(first).getUTCDay(), days: new Date(Date.UTC(year, month, 0)).getUTCDate() };
+}
+
+export const tripLook = ({ startDate, tripPhoto }) => ({
+  startDate: /^20\d\d-\d\d-\d\d$/.test(startDate) && !Number.isNaN(Date.parse(startDate)) ? startDate : null,
+  tripPhoto: /^data:image\/jpeg;base64,[\w+/=]+$/.test(tripPhoto) ? tripPhoto : "",
+});
+
 export function removeDay(state, index) {
   const [day] = state.days.splice(index, 1);
   state.budgets.days.splice(index + 1, 1);
