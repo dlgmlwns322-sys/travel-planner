@@ -362,6 +362,7 @@ async function openSharedTrip(tripId, silent = false) {
   lastCloudSnapshot = JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
   saveLocalState();
   enrichMissingWishlistPhotos();
+  repairBrokenPhotos();
   const loadedCount = state.days.reduce((sum, day) => sum + day.stops.length, 0) + state.wishlist.length;
   setCloudUi(silent ? "실시간 동기화됨" : "공유 여행 연결됨", silent ? "일행의 변경 내용을 자동으로 반영했습니다." : `${loadedCount}개 장소를 불러왔습니다. 경로는 뒤에서 계산합니다.`, "공유 링크 복사");
   showRoute().catch((error) => {
@@ -617,11 +618,11 @@ async function bootGoogleMaps() {
     setMapStatus("Google 지도 로드 실패");
   }
   mapsLoading = false;
+  repairBrokenPhotos();
   await showRoute();
   if (!mapsReady) return;
   enrichMissingWishlistPhotos();
   enrichMissingWishlistInfo();
-  repairBrokenPhotos();
 }
 
 async function findPlaces(query, extraFields = []) {
@@ -803,7 +804,7 @@ async function enrichMissingWishlistPhotos() {
 }
 
 const brokenPhotoUris = new Set();
-const repairedPlaceIds = new Set();
+const newPhotos = new Map();
 document.addEventListener("error", (event) => {
   const uri = event.target instanceof HTMLImageElement ? event.target.getAttribute("src") || "" : "";
   if (!uri.includes("places.googleapis.com")) return;
@@ -813,19 +814,23 @@ document.addEventListener("error", (event) => {
 
 async function repairBrokenPhotos() {
   if (!mapsReady) return;
-  const allPlaces = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
-  const ids = [...new Set(allPlaces().filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri) && !repairedPlaceIds.has(place.placeId)).map((place) => place.placeId))];
-  if (!ids.length) return;
-  ids.forEach((id) => repairedPlaceIds.add(id));
+  const broken = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)].filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri));
+  await Promise.all([...new Set(broken().map((place) => place.placeId))].map(async (id) => {
+    if (!newPhotos.has(id)) newPhotos.set(id, findPhoto(id).catch(() => null));
+    const uri = await newPhotos.get(id);
+    const places = broken().filter((place) => place.placeId === id);
+    if (uri === null || brokenPhotoUris.has(uri) || !places.length) return;
+    places.forEach((place) => { place.photoUri = uri; });
+    saveState();
+    paint();
+  }));
+}
+
+async function findPhoto(id) {
   const { Place } = await google.maps.importLibrary("places");
-  for (const id of ids) {
-    const place = new Place({ id });
-    try { await place.fetchFields({ fields: ["photos"] }); } catch { continue; }
-    const next = photoOf(place);
-    allPlaces().forEach((item) => { if (item.placeId === id && brokenPhotoUris.has(item.photoUri)) item.photoUri = next; });
-  }
-  saveState();
-  paint();
+  const place = new Place({ id });
+  await place.fetchFields({ fields: ["photos"] });
+  return photoOf(place);
 }
 
 async function calculateLegs() {
