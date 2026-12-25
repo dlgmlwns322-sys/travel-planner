@@ -217,7 +217,7 @@ function sortBy(places, sort) {
   return places.map((place, index) => [value(place, index), place]).sort((a, b) => b[0] - a[0] || 0).map(([, place]) => place);
 }
 
-const titleBar = () => `<header class="m-head"><h1>${escapeHtml(state.tripName)}</h1></header>`;
+const titleBar = (title = escapeHtml(state.tripName)) => `<header class="m-head"><h1>${title}</h1><span class="m-logo" role="img" aria-label="TAP"></span></header>`;
 const backBar = (title = "", right = "") => `<header class="m-head"><button class="m-back" data-act="back" aria-label="뒤로">${svg("뒤로")}</button><h1>${title}</h1>${right}</header>`;
 const foot = (bar = "") => `<footer class="m-foot">${bar && `<div class="m-bar">${bar}</div>`}<nav class="m-nav">${[["PLACES", "기타", "장소"], ["PLAN", "일정", "일정"], ["TRIP", "여행", "여행"]].map(([name, icon, label]) => `<button type="button" class="${tab === name ? "on" : ""}" data-act="tab" data-tab="${name}">${svg(icon)}${label}</button>`).join("")}</nav></footer>`;
 const dayButtons = (selected, act) => state.days.map((_, day) => `<button class="m-box-button ${day === selected ? "on" : ""}" data-act="${act}" data-day="${day}">${day + 1}일차</button>`).join("");
@@ -484,7 +484,7 @@ function tripView() {
   const row = (label, right, act, extra = "") => `<button class="m-row" data-act="${act}" ${extra}><span>${label}</span>${right}</button>`;
   const others = trips.filter((trip) => trip.id !== activeTripId).map((trip) => `<button class="m-place m-trip" data-act="openTrip" data-id="${escapeHtml(trip.id)}">${cover(trip.tripPhoto)}<span class="m-copy"><b>${escapeHtml(trip.name || "이름 없는 여행")}</b><small>${tripWhen(trip.startDate, trip.days)}</small></span><i class="m-picked"></i></button>`).join("");
   const hotelBox = infoOpen === "hotel" ? `<div class="m-panel m-choices">${hotels().map((place, index) => choice(place, place.address, isSamePlace(place, hotel), "hotel", `data-index="${index}"`)).join("")}<hr />${more("숙소 추가", "findHotel")}</div>` : "";
-  return `<header class="m-head"><h1>여행</h1></header><div class="m-trips"><div class="m-place m-trip">${cover(state.tripPhoto)}<div class="m-copy"><div class="m-name"><b>${escapeHtml(state.tripName)}</b><button class="m-memo" data-act="editTrip" aria-label="여행 수정">${PENCIL}</button></div><small>${tripWhen(state.startDate, state.days.length)}</small></div><i class="m-picked on">${svg("체크")}</i></div>${others}</div>
+  return `${titleBar("여행")}<div class="m-trips"><div class="m-place m-trip">${cover(state.tripPhoto)}<div class="m-copy"><div class="m-name"><b>${escapeHtml(state.tripName)}</b><button class="m-memo" data-act="editTrip" aria-label="여행 수정">${PENCIL}</button></div><small>${tripWhen(state.startDate, state.days.length)}</small></div><i class="m-picked on">${svg("체크")}</i></div>${others}</div>
     <div class="m-pair"><button class="m-line-button" data-act="newTrip">새 여행 만들기</button><button class="m-line-button" data-act="joinTrip">링크로 참여하기</button></div><hr class="m-wide" />
     <h3>${escapeHtml(state.tripName)}</h3><div class="m-this">${row("숙소", `<em class="${infoOpen === "hotel" ? "up" : ""}"><span>${escapeHtml(hotel?.name || "고르기")}</span>${DOWN}</em>`, "info", `data-info="hotel" aria-expanded="${infoOpen === "hotel"}"`)}${hotelBox}${row("공유 링크", "<em>복사</em>", "share")}</div>${foot()}`;
 }
