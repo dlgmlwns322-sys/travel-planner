@@ -81,7 +81,7 @@ function draw() {
   drawWaiting = false;
   picks = picks.filter(savedPlace);
   pickDay = Math.min(pickDay, state.days.length - 1);
-  document.title = `${state.tripName} > 여행플래너`;
+  document.title = `${state.tripName} > TAP`;
   if (view.name === "SEARCH" && root.dataset.view === "SEARCH") return drawResults();
   const pagerLeft = root.dataset.view === view.name ? $(".m-pager")?.scrollLeft : 0;
   root.dataset.view = view.name;
