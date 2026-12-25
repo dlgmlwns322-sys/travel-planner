@@ -1,5 +1,5 @@
 import {
-  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, refreshRoute, bootSupabase,
+  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, saveAndPaint, bootSupabase,
   shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
   fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
@@ -14,7 +14,7 @@ const PAGE_SIZE = 6;
 const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
 const CARDS = { YES: "카드 가능", NO: "카드 불가능" };
-const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "destination", "days", "wishlist", "mapHiddenKeys", "selectedHotel", "activeDay"];
+const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "destination", "days", "wishlist", "selectedHotel", "activeDay"];
 const AIRPORT = { placeId: null, name: "간사이국제공항", address: "", location: { lat: 34.4347, lng: 135.244 }, category: "공항", stayMinutes: 0, isFixed: true, fixedRole: "airport_arrival" };
 const MAX_DAYS = 30;
 const COVER_SIZE = 168;
@@ -54,6 +54,8 @@ let openStop = -1;
 let ordering = false;
 let memo = null;
 let drag = null;
+let pull = null;
+let pulled = false;
 let drawWaiting = false;
 let trips = [];
 let infoOpen = "";
@@ -93,7 +95,9 @@ function draw() {
 function showSelected() {
   for (const tabs of root.querySelectorAll(".m-tabs, .m-days, .m-pills")) {
     const on = tabs.querySelector(".on");
-    if (on && on.offsetLeft + on.offsetWidth > tabs.clientWidth - 24) tabs.scrollLeft = on.offsetLeft - 20;
+    if (!on) continue;
+    const left = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft;
+    if (left + on.offsetWidth > tabs.clientWidth - 24) tabs.scrollLeft = left - 20;
   }
 }
 
@@ -175,8 +179,8 @@ function change(mutate, message = "") {
   const before = message && structuredClone(Object.fromEntries(UNDO_KEYS.map((key) => [key, state[key]])));
   mutate();
   hideToast();
-  refreshRoute();
-  if (message) toast(message, "되돌리기", () => { Object.assign(state, before); closeStop(); refreshRoute(); });
+  saveAndPaint();
+  if (message) toast(message, "되돌리기", () => { Object.assign(state, before); closeStop(); saveAndPaint(); });
   return true;
 }
 
@@ -445,8 +449,7 @@ async function chooseTown(town) {
 function setHotel(place) {
   return change(() => {
     state.selectedHotel = normalizeSelectedHotel(place);
-    state.wishlist.forEach((saved) => { saved.distanceInfo = null; });
-    state.days.forEach((day) => { day.stops = day.stops.map((stop) => stop.isHotel ? { ...hotelStop(place), stayMinutes: stop.stayMinutes } : { ...stop, distanceInfo: null }); });
+    state.days.forEach((day) => { day.stops = day.stops.map((stop) => stop.isHotel ? { ...hotelStop(place), stayMinutes: stop.stayMinutes } : stop); });
   });
 }
 
@@ -522,7 +525,7 @@ async function askRemove() {
 }
 
 function pushDay() {
-  state.days.push({ startTime: "10:00", stops: [], legs: [] });
+  state.days.push({ startTime: "10:00", stops: [] });
 }
 
 function saveTrip(data) {
@@ -859,6 +862,13 @@ const forms = {
 };
 
 root.addEventListener("click", (event) => {
+  if (!pulled || !event.detail) return;
+  pulled = false;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+
+root.addEventListener("click", (event) => {
   if (menuOpen && !event.target.closest(".m-sort")) return actions.menu();
   const target = event.target.closest("[data-act]");
   if (target) actions[target.dataset.act](target.dataset);
@@ -909,6 +919,40 @@ root.addEventListener("scroll", (event) => { if (event.target.matches?.(".m-page
 root.addEventListener("error", (event) => {
   if (event.target.dataset?.icon) event.target.outerHTML = svg(event.target.dataset.icon);
 }, true);
+
+root.addEventListener("pointerdown", (event) => {
+  const strip = event.pointerType === "mouse" && event.button === 0 && event.target.closest(".m-tabs, .m-days, .m-pills, .m-pager");
+  pulled = false;
+  pull = strip ? { strip, x: event.clientX, left: strip.scrollLeft } : null;
+});
+
+root.addEventListener("dragstart", (event) => { if (pull) event.preventDefault(); });
+
+addEventListener("pointermove", (event) => {
+  if (!pull) return;
+  const moved = event.clientX - pull.x;
+  if (!pulled && Math.abs(moved) < 5) return;
+  pulled = true;
+  pull.strip.style.scrollSnapType = "none";
+  pull.strip.scrollLeft = pull.left - moved;
+});
+
+for (const type of ["pointerup", "pointercancel"]) {
+  addEventListener(type, (event) => {
+    if (pulled && pull?.strip.matches(".m-pager")) turnPage(pull, event.clientX - pull.x);
+    pull = null;
+  });
+}
+
+function turnPage({ strip, left }, moved) {
+  const width = strip.clientWidth;
+  const turn = Math.abs(moved) > 40 ? -Math.sign(moved) : 0;
+  const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(left / width) + turn) * width));
+  const snap = () => { strip.style.scrollSnapType = ""; };
+  if (Math.abs(strip.scrollLeft - target) < 1) return snap();
+  strip.addEventListener("scrollend", snap, { once: true });
+  strip.scrollTo({ left: target, behavior: "smooth" });
+}
 
 function moveStop(from, to) {
   const { minimum, maximum } = moveInsertionBounds(state.activeDay, state.activeDay, from);

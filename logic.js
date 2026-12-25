@@ -44,9 +44,7 @@ const mergeStops = mergeList(
   (row) => [Boolean(row.planner_meta?.isWishlist), Boolean(row.planner_meta?.isHotelReturn), row.place_id || row.name],
   mergeFields({ planner_meta: mergeFields({ alternatives: mergeList((place) => place.placeId || place.name, keepMine) }) }),
 );
-const mergePlanner = mergeFields({
-  mapHiddenKeys: mergeList((key) => key, keepMine),
-});
+const mergePlanner = mergeFields();
 
 export function mergeTrip([baseStart, baseStops, basePlanner], [start, stops, planner], theirs) {
   return {
@@ -102,11 +100,6 @@ export const tripLook = ({ startDate, tripPhoto, destination }) => ({
 
 export function removeDay(state, index) {
   const [day] = state.days.splice(index, 1);
-  state.mapHiddenKeys = state.mapHiddenKeys.flatMap((key) => {
-    const [, dayIndex, rest] = key.match(/^(\d+)(:.*)$/s) || [];
-    if (Number(dayIndex) === index) return [];
-    return Number(dayIndex) > index ? [`${dayIndex - 1}${rest}`] : [key];
-  });
   const known = new Set(state.wishlist.map((place) => place.placeId || place.name));
   day.stops.filter((stop) => isVisit(stop) && !known.has(stop.placeId || stop.name)).forEach(({ alternatives, ...place }) => {
     known.add(place.placeId || place.name);

@@ -1,9 +1,9 @@
 :root { --ink: #1e2126; --gray: #6b7078; --line: #eceef1; --soft: #f3f5f7; --edge: #dadde2; --blue: #5497ff; --blue-ink: #2b6fe0; --blue-soft: #ebf3ff; --red: #c94444; }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { scrollbar-gutter: stable; -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; -webkit-tap-highlight-color: transparent; }
-.app-shell, .sync-toast, dialog:not([open]) { display: none !important; }
-#mobile { min-height: 100dvh; padding: calc(8px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom)); overflow-x: clip; }
+dialog:not([open]) { display: none !important; }
+#mobile { max-width: 430px; min-height: 100dvh; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom)); overflow-x: clip; }
 #mobile:has(.m-bar) { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
 #mobile:has(.m-bar-row) { padding-bottom: calc(208px + env(safe-area-inset-bottom)); }
 #mobile :is(h1, h2, h3, p), #mobileConfirm p { margin: 0; }
@@ -90,7 +90,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-empty { padding-top: 34vh; color: var(--gray); font-size: 14px; line-height: 20px; text-align: center; }
 .m-empty b { display: block; margin-bottom: 6px; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 22px; }
 
-.m-foot { position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; background: #fff; padding-bottom: env(safe-area-inset-bottom); }
+.m-foot { position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; max-width: 430px; margin: 0 auto; background: #fff; padding-bottom: env(safe-area-inset-bottom); }
 .m-nav, .m-bar { border-top: 1px solid var(--line); }
 .m-nav { display: flex; }
 #mobile .m-nav button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; height: 75px; color: var(--gray); font-size: 12px; line-height: 16px; }
@@ -215,7 +215,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-day.last::before { right: 50%; }
 .m-day:is(.first, .last) span { color: #fff; background: var(--blue); font-weight: 600; }
 
-#mobileToast { position: fixed; z-index: 5; right: 20px; bottom: calc(92px + env(safe-area-inset-bottom)); left: 20px; display: flex; align-items: center; gap: 16px; min-height: 50px; padding: 14px 18px; border-radius: 14px; color: #fff; background: var(--ink); opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .15s, transform .15s; }
+#mobileToast { position: fixed; z-index: 5; right: 20px; bottom: calc(92px + env(safe-area-inset-bottom)); left: 20px; display: flex; align-items: center; gap: 16px; max-width: 390px; min-height: 50px; margin: 0 auto; padding: 14px 18px; border-radius: 14px; color: #fff; background: var(--ink); opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .15s, transform .15s; }
 #mobileToast.on { opacity: 1; pointer-events: auto; transform: none; }
 #mobileToast span { flex: 1; min-width: 0; }
 #mobileToast button { flex: none; margin: -14px -18px; padding: 14px 18px; font-weight: 600; }
@@ -244,5 +244,4 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-cover ~ .m-field input { height: 50px; padding: 0 16px; }
 #mobileConfirm div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
 
-@media (min-width: 800.02px) { #mobile, #mobileToast { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
