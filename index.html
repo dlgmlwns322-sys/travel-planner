@@ -42,7 +42,6 @@
         <nav class="main-tabs" role="tablist" aria-label="여행 계획 보기">
           <button id="listTabButton" class="main-tab active" role="tab" aria-selected="true">리스트</button>
           <button id="routeTabButton" class="main-tab" role="tab" aria-selected="false">동선</button>
-          <button id="ledgerTabButton" class="main-tab" role="tab" aria-selected="false">가계부</button>
         </nav>
 
         <div id="listPanel" class="main-tab-panel">
@@ -109,39 +108,6 @@
           </div>
           </footer>
         </div>
-
-        <span id="ledgerAnchor" hidden></span>
-        <div id="ledgerPanel" class="main-tab-panel hidden">
-          <section class="ledger-summary">
-            <div class="ledger-total-copy"><span id="ledgerTotalLabel">공통 총경비</span><strong id="ledgerTotal">¥0 · 약 ₩0</strong><small id="ledgerBudgetStatus">예산을 입력하면 잔액과 사용률이 표시됩니다.</small></div>
-            <div class="ledger-summary-actions"><button id="ledgerAmountToggle" class="secondary-button" type="button">1인당 보기</button><button id="expenseAddButton" class="primary-button">+ 지출 추가</button></div>
-          </section>
-          <p id="exchangeRateText" class="exchange-rate-text">환율 확인 중…</p>
-
-          <form id="expenseForm" class="expense-form hidden">
-            <select id="expenseDay" aria-label="지출 일차"></select>
-            <select id="expenseCategory" aria-label="지출 분류"></select>
-            <select id="expenseOwner" aria-label="지출자"><option>공통</option></select>
-            <input id="expenseTitle" required placeholder="사용 내용" />
-            <select id="expensePlace" aria-label="장소 선택"><option value="">장소 선택 안 함</option></select>
-            <select id="expenseCurrency" aria-label="입력 통화"><option value="JPY">엔화 ¥</option><option value="KRW">원화 ₩</option></select>
-            <label class="amount-field"><input id="expenseAmount" type="text" inputmode="numeric" data-formatted-number required placeholder="금액" /><span id="expenseCurrencyUnit">엔</span></label>
-            <label class="per-person-toggle"><input id="expensePerPerson" type="checkbox" /><span id="expensePerPersonLabel"></span></label>
-            <input id="expenseNote" placeholder="비고 (선택)" />
-            <div class="expense-form-actions"><button type="button" id="expenseCancelButton" class="secondary-button">취소</button><button type="submit" class="primary-button">저장</button></div>
-          </form>
-
-          <div class="ledger-day-row"><div id="dailyExpenseSummary" class="daily-expense-summary"></div></div>
-          <div id="categoryExpenseSummary" class="category-expense-summary"></div>
-          <div id="expenseList" class="expense-list"></div>
-
-          <section class="budget-section">
-            <div class="section-heading"><div><span>여행 예산 설정</span><small>금액은 원화 기준이며 비워두면 제한 없이 계산합니다.</small></div><strong id="unallocatedBudget"></strong></div>
-            <label class="budget-total-field"><span>전체 예산</span><input id="totalBudgetInput" type="text" inputmode="numeric" data-formatted-number placeholder="예: 3,500,000" /><b>원</b></label>
-            <div id="dayBudgetInputs" class="budget-input-grid"></div>
-            <div id="categoryBudgetInputs" class="budget-input-grid category-budgets"></div>
-          </section>
-        </div>
       </aside>
 
       <section class="map-panel">
@@ -156,14 +122,6 @@
         </div>
         <div class="radius-badge">숙소 중심 · 약 3km</div>
         <div id="mapStatus" class="map-status">지도 준비 중</div>
-        <span id="rankingAnchor" hidden></span>
-        <section id="rankingPanel" class="ranking-panel hidden" aria-label="개인별 지출 순위">
-          <p class="eyebrow">SPENDING RANKING</p>
-          <div class="ranking-title-row"><h2>누가 가장 많이 썼을까?</h2><button id="participantAddButton" type="button">+ 여행자</button></div>
-          <p>공통 지출을 제외한 개인별 결제 금액입니다. 이름을 누르면 해당 사람의 지출을 바로 추가할 수 있어요.</p>
-          <div id="rankingList" class="ranking-list"></div>
-          <div id="rankingDetails" class="ranking-details hidden"></div>
-        </section>
       </section>
     </main>
 

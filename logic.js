@@ -45,8 +45,6 @@ const mergeStops = mergeList(
   mergeFields({ planner_meta: mergeFields({ alternatives: mergeList((place) => place.placeId || place.name, keepMine) }) }),
 );
 const mergePlanner = mergeFields({
-  expenses: mergeList((expense) => expense.id, mergeFields()),
-  participants: mergeList((name) => name, keepMine),
   mapHiddenKeys: mergeList((key) => key, keepMine),
 });
 
@@ -94,19 +92,16 @@ export function monthOf(date) {
   return { title: `${year}년 ${month}월`, first, weekday: new Date(first).getUTCDay(), days: new Date(Date.UTC(year, month, 0)).getUTCDate() };
 }
 
-export const tripLook = ({ startDate, tripPhoto }) => ({
+const isSpot = (spot) => Number.isFinite(spot?.lat) && Number.isFinite(spot?.lng);
+
+export const tripLook = ({ startDate, tripPhoto, destination }) => ({
   startDate: /^20\d\d-\d\d-\d\d$/.test(startDate) && !Number.isNaN(Date.parse(startDate)) ? startDate : null,
   tripPhoto: /^data:image\/jpeg;base64,[\w+/=]+$/.test(tripPhoto) ? tripPhoto : "",
+  destination: destination?.name && isSpot(destination.location) ? { name: String(destination.name), country: String(destination.country || ""), location: { lat: destination.location.lat, lng: destination.location.lng } } : null,
 });
 
 export function removeDay(state, index) {
   const [day] = state.days.splice(index, 1);
-  state.budgets.days.splice(index + 1, 1);
-  state.budgets.manualDays.splice(index + 1, 1);
-  state.expenses.forEach((expense) => {
-    if (expense.dayIndex === index) expense.dayIndex = -1;
-    else if (expense.dayIndex > index) expense.dayIndex -= 1;
-  });
   state.mapHiddenKeys = state.mapHiddenKeys.flatMap((key) => {
     const [, dayIndex, rest] = key.match(/^(\d+)(:.*)$/s) || [];
     if (Number(dayIndex) === index) return [];

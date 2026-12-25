@@ -1,9 +1,9 @@
 import {
-  state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, tripReady, saveState, saveToCloud, switchDay, refreshRoute,
+  state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, saveState, saveToCloud, switchDay, refreshRoute,
   bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, createTrip, setCloudUi, setMapStatus, findPlaces, DETAIL_FIELDS, placeDetails, placeMeta,
   inferCategory, setCategory, fillMissingPlaces, refreshHotelDistances, legOrigin, chooseRecommendedRoute, mapStopKey, moveInsertionBounds,
-  normalizeSelectedHotel, distributeDayBudgets, getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
-  DEFAULT_CENTER,
+  normalizeSelectedHotel, getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
+  tripCenter,
 } from "./app.js";
 import { isFree } from "./logic.js";
 
@@ -23,22 +23,14 @@ let candidateViewMode = "DEFAULT";
 let wishlistViewMode = "DEFAULT";
 let wishlistPage = 1;
 let lastSearchQuery = "";
-let editingExpenseId = null;
-let activeRankingPerson = null;
-let activeExpenseDayFilter = null;
-let activeExpenseCategoryFilter = null;
-let ledgerPerPersonMode = false;
 let customScheduleFormOpen = false;
 let searchTimer;
 let syncToastTimer;
 let shownDays = "";
 const els = Object.fromEntries([...document.querySelectorAll("[id]")].map((element) => [element.id, element]));
-els.plannerPanel = document.querySelector(".planner-panel");
-els.mapPanel = document.querySelector(".map-panel");
 els.appShell = document.querySelector(".app-shell");
 
 bindEvents();
-tripReady.then(refreshExchangeRate);
 
 function bindEvents() {
   els.startTime.addEventListener("change", () => {
@@ -90,19 +82,6 @@ function bindEvents() {
   els.nextDay.addEventListener("click", () => switchDay(state.activeDay + 1));
   els.listTabButton.addEventListener("click", () => setMainTab("LIST"));
   els.routeTabButton.addEventListener("click", () => setMainTab("ROUTE"));
-  els.ledgerTabButton.addEventListener("click", () => setMainTab("LEDGER"));
-  els.expenseAddButton.addEventListener("click", () => openExpenseForm());
-  for (const box of [els.expenseList, els.rankingDetails]) {
-    box.addEventListener("click", (event) => {
-      const edit = event.target.closest("[data-expense-edit]");
-      if (edit) return editExpense(edit.dataset.expenseEdit);
-      const remove = event.target.closest("[data-expense-remove]");
-      if (!remove) return;
-      state.expenses = state.expenses.filter((expense) => String(expense.id) !== remove.dataset.expenseRemove);
-      saveState();
-      renderLedger();
-    });
-  }
   for (const type of ["click", "keydown"]) {
     document.addEventListener(type, (event) => {
       const link = event.target.closest?.("[data-open-url]");
@@ -113,36 +92,9 @@ function bindEvents() {
       window.open(link.dataset.openUrl, "_blank", "noopener");
     }, true);
   }
-  els.expenseCancelButton.addEventListener("click", closeExpenseForm);
-  els.expenseForm.addEventListener("submit", saveExpense);
-  els.participantAddButton.addEventListener("click", addParticipant);
-  els.expenseCurrency.addEventListener("change", () => {
-    els.expenseCurrencyUnit.textContent = els.expenseCurrency.value === "KRW" ? "원" : "엔";
-  });
-  document.addEventListener("input", (event) => {
-    if (event.target.matches("[data-formatted-number]")) formatNumberInput(event.target);
-  });
-  els.ledgerAmountToggle.addEventListener("click", () => {
-    ledgerPerPersonMode = !ledgerPerPersonMode;
-    renderLedger();
-  });
-  els.totalBudgetInput.addEventListener("input", () => updateBudget("total", null, els.totalBudgetInput.value));
-  els.dayBudgetInputs.addEventListener("change", (event) => {
-    if (event.target.dataset.budgetDay !== undefined) updateBudget("day", Number(event.target.dataset.budgetDay), event.target.value);
-  });
-  els.categoryBudgetInputs.addEventListener("change", (event) => {
-    if (event.target.dataset.budgetCategory) updateBudget("category", event.target.dataset.budgetCategory, event.target.value);
-  });
-  els.dailyExpenseSummary.addEventListener("click", (event) => {
-    if (event.target.closest("[data-budget-category-add]")) addBudgetCategory();
-  });
-  els.categoryBudgetInputs.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-budget-category-remove]");
-    if (button) removeBudgetCategory(button.dataset.budgetCategoryRemove);
-  });
   els.routeCandidateFilters.addEventListener("wheel", scrollCandidateFiltersWithWheel, { passive: false });
   bindItineraryEvents();
-  window.addEventListener("resize", () => { arrangeLedgerLayout(); if (activeMainTab === "LIST") renderWishlist(); });
+  window.addEventListener("resize", () => { if (activeMainTab === "LIST") renderWishlist(); });
 }
 
 function scrollCandidateFiltersWithWheel(event) {
@@ -154,31 +106,15 @@ function scrollCandidateFiltersWithWheel(event) {
 }
 
 function setMainTab(tab) {
-  activeMainTab = ["ROUTE", "LEDGER"].includes(tab) ? tab : "LIST";
-  for (const [name, button, panel] of [["LIST", els.listTabButton, els.listPanel], ["ROUTE", els.routeTabButton, els.routePanel], ["LEDGER", els.ledgerTabButton, els.ledgerPanel]]) {
+  activeMainTab = tab;
+  for (const [name, button, panel] of [["LIST", els.listTabButton, els.listPanel], ["ROUTE", els.routeTabButton, els.routePanel]]) {
     button.classList.toggle("active", activeMainTab === name);
     button.setAttribute("aria-selected", String(activeMainTab === name));
     panel.classList.toggle("hidden", activeMainTab !== name);
   }
-  const ledgerActive = activeMainTab === "LEDGER";
-  els.mapPanel.classList.toggle("ledger-mode", ledgerActive);
   els.appShell.classList.toggle("list-mode", activeMainTab === "LIST");
-  els.rankingPanel.classList.toggle("hidden", !ledgerActive);
-  arrangeLedgerLayout();
   render();
   drawMap();
-}
-
-function arrangeLedgerLayout() {
-  const desktopLedger = activeMainTab === "LEDGER" && window.innerWidth > 800;
-  els.appShell.classList.toggle("ledger-desktop", desktopLedger);
-  if (desktopLedger) {
-    if (els.rankingPanel.parentElement !== els.plannerPanel) els.plannerPanel.appendChild(els.rankingPanel);
-    if (els.ledgerPanel.parentElement !== els.mapPanel) els.mapPanel.appendChild(els.ledgerPanel);
-    return;
-  }
-  if (els.ledgerPanel.previousElementSibling !== els.ledgerAnchor) els.ledgerAnchor.after(els.ledgerPanel);
-  if (els.rankingPanel.previousElementSibling !== els.rankingAnchor) els.rankingAnchor.after(els.rankingPanel);
 }
 
 function updateDayUi() {
@@ -196,10 +132,7 @@ function addTravelDay() {
   if (!Number.isInteger(count) || count < 1 || count > 30) return alert("1~30 사이의 숫자로 입력해 주세요.");
   for (let index = 0; index < count; index += 1) {
     state.days.push({ startTime: "10:00", stops: [], legs: [] });
-    state.budgets.days.push(0);
-    state.budgets.manualDays.push(false);
   }
-  activeExpenseDayFilter = state.days.length - 1;
   saveState();
   switchDay(state.days.length - 1);
 }
@@ -459,7 +392,6 @@ function getRecommendedMode(leg) {
 export function render() {
   if (els.candidateDialog.open) renderRouteCandidates();
   if (activeMainTab === "LIST") renderWishlist();
-  if (activeMainTab === "LEDGER") renderLedger();
   if (activeMainTab === "ROUTE") renderRoute();
 }
 
@@ -664,311 +596,6 @@ function showCustomScheduleForm(editIndex = null) {
     customScheduleFormOpen = false;
     await refreshRoute();
   });
-}
-
-function populateExpensePlaces() {
-  const places = [...state.wishlist, ...state.days.flatMap((day) => day.stops)];
-  const names = [...new Set(places.map((place) => place.name).filter(Boolean))];
-  els.expensePlace.innerHTML = `<option value="">장소 선택 안 함</option>${names.map((name) => `<option>${escapeHtml(name)}</option>`).join("")}`;
-}
-
-function saveExpense(event) {
-  event.preventDefault();
-  const amount = parseFormattedNumber(els.expenseAmount.value);
-  if (!amount || !els.expenseTitle.value.trim()) return;
-  const record = {
-    id: editingExpenseId || Date.now(), dayIndex: Number(els.expenseDay.value), category: els.expenseCategory.value,
-    owner: els.expenseOwner.value, title: els.expenseTitle.value.trim(), place: els.expensePlace.value,
-    amount, currency: els.expenseCurrency.value, perPerson: els.expensePerPerson.checked, note: els.expenseNote.value.trim(),
-  };
-  const editIndex = state.expenses.findIndex((expense) => String(expense.id) === String(editingExpenseId));
-  if (editIndex >= 0) state.expenses[editIndex] = record;
-  else state.expenses.push(record);
-  saveState(); closeExpenseForm(); renderLedger();
-}
-
-function closeExpenseForm() {
-  editingExpenseId = null;
-  els.expenseForm.reset();
-  els.expenseCurrencyUnit.textContent = "엔";
-  els.expenseForm.classList.add("hidden");
-}
-
-function editExpense(id) {
-  const expense = state.expenses.find((item) => String(item.id) === String(id));
-  if (!expense) return;
-  editingExpenseId = expense.id;
-  populateExpensePlaces();
-  renderExpenseOwners(expense.owner || "공통");
-  els.expenseDay.value = String(expense.dayIndex ?? 0);
-  els.expenseCategory.value = expense.category || "기타";
-  els.expenseOwner.value = expense.owner || "공통";
-  els.expenseTitle.value = expense.title || "";
-  els.expensePlace.value = expense.place || "";
-  els.expenseCurrency.value = expenseCurrency(expense);
-  els.expenseCurrencyUnit.textContent = expenseCurrency(expense) === "KRW" ? "원" : "엔";
-  els.expenseAmount.value = formattedNumber(expense.amount);
-  els.expensePerPerson.checked = Boolean(expense.perPerson);
-  els.expenseNote.value = expense.note || "";
-  els.expenseForm.classList.remove("hidden");
-  els.expenseTitle.focus();
-}
-
-function participantCount() { return Math.max(1, state.participants.length); }
-
-function renderExpenseOwners(selected = els.expenseOwner.value || "공통") {
-  const owners = ["공통", ...state.participants];
-  if (selected && !owners.includes(selected)) owners.push(selected);
-  els.expenseOwner.innerHTML = owners.map((owner) => `<option value="${escapeHtml(owner)}">${escapeHtml(owner)}</option>`).join("");
-  els.expenseOwner.value = owners.includes(selected) ? selected : "공통";
-  els.expensePerPersonLabel.textContent = `인당 금액 × ${participantCount()}명`;
-}
-
-function expenseTotal(expense) { return expense.perPerson ? expense.amount * participantCount() : expense.amount; }
-function expenseCurrency(expense) { return expense.currency === "KRW" ? "KRW" : "JPY"; }
-function expenseTotalYen(expense) {
-  const total = expenseTotal(expense);
-  return expenseCurrency(expense) === "KRW" ? total / (state.exchangeRate?.rate || 9) : total;
-}
-function expenseTotalWon(expense) {
-  const total = expenseTotal(expense);
-  return expenseCurrency(expense) === "KRW" ? total : total * (state.exchangeRate?.rate || 9);
-}
-function formatYen(value) { return `¥${Math.round(value).toLocaleString("ko-KR")}`; }
-function formatWon(value) { return `₩${Math.round(value).toLocaleString("ko-KR")}`; }
-function dualCurrency(yen) {
-  const rate = state.exchangeRate?.rate;
-  return `${formatYen(yen)}${rate ? ` · 약 ${formatWon(yen * rate)}` : ""}`;
-}
-function dualExpenseCurrency(amount, currency) {
-  const rate = state.exchangeRate?.rate;
-  if (currency === "KRW") return `${formatWon(amount)}${rate ? ` · 약 ${formatYen(amount / rate)}` : ""}`;
-  return dualCurrency(amount);
-}
-
-function ledgerExpenseDisplay(expense) {
-  const total = expenseTotal(expense);
-  const amount = ledgerPerPersonMode ? total / participantCount() : total;
-  return `<strong>${ledgerPerPersonMode ? "1인당 " : "총 "}${dualExpenseCurrency(amount, expenseCurrency(expense))}</strong>`;
-}
-
-function budgetPercent(spent, budget) {
-  if (!budget) return "0%";
-  return `${Math.round(spent / budget * 100)}%`;
-}
-
-function parseFormattedNumber(value) {
-  return Math.max(0, Number(String(value ?? "").replace(/[^0-9]/g, "")) || 0);
-}
-
-function formattedNumber(value) {
-  const amount = parseFormattedNumber(value);
-  return amount ? amount.toLocaleString("ko-KR") : "";
-}
-
-function formatNumberInput(input) {
-  input.value = formattedNumber(input.value);
-}
-
-function updateBudget(type, key, value) {
-  const amount = parseFormattedNumber(value);
-  if (type === "total") {
-    state.budgets.total = amount;
-    distributeDayBudgets(state.budgets);
-  }
-  if (type === "day") {
-    state.budgets.days[key] = amount;
-    state.budgets.manualDays[key] = amount > 0;
-    distributeDayBudgets(state.budgets);
-  }
-  if (type === "category") state.budgets.categories[key] = amount;
-  saveState();
-  renderLedger();
-}
-
-function expenseCategories() {
-  return state.budgets.categoryOrder?.length ? state.budgets.categoryOrder : Object.keys(state.budgets.categories);
-}
-
-function addBudgetCategory() {
-  const name = prompt("추가할 예산 항목 이름을 입력하세요.")?.trim();
-  if (!name) return;
-  if (expenseCategories().includes(name)) return alert("이미 있는 항목입니다.");
-  state.budgets.categoryOrder.push(name);
-  state.budgets.categories[name] = 0;
-  saveState();
-  renderLedger();
-}
-
-function removeBudgetCategory(name) {
-  const categories = expenseCategories();
-  const usedCount = state.expenses.filter((expense) => expense.category === name).length;
-  const fallback = categories.find((category) => category !== name);
-  if (usedCount && !fallback) return alert("이 항목의 지출 내역이 있어 마지막 항목으로는 삭제할 수 없습니다. 다른 항목을 먼저 추가해 주세요.");
-  const message = usedCount ? `${name} 항목을 삭제하면 기존 지출 ${usedCount}건은 ${fallback} 항목으로 이동합니다. 삭제할까요?` : `${name} 항목을 삭제할까요?`;
-  if (!confirm(message)) return;
-  state.expenses.forEach((expense) => { if (expense.category === name && fallback) expense.category = fallback; });
-  state.budgets.categoryOrder = categories.filter((category) => category !== name);
-  delete state.budgets.categories[name];
-  if (activeExpenseCategoryFilter === name) activeExpenseCategoryFilter = null;
-  saveState();
-  renderLedger();
-}
-
-function renderBudgetInputs() {
-  els.totalBudgetInput.value = formattedNumber(state.budgets.total);
-  els.dayBudgetInputs.innerHTML = ["0일차", ...state.days.map((_, index) => `${index + 1}일차`)].map((label, index) => `<label><span>${label} 예산${state.budgets.manualDays[index] ? " · 직접" : " · 자동"}</span><span class="budget-input"><input data-budget-day="${index}" data-formatted-number type="text" inputmode="numeric" value="${formattedNumber(state.budgets.days[index])}" placeholder="미설정" /><b>원</b></span></label>`).join("");
-  els.categoryBudgetInputs.innerHTML = expenseCategories().map((category) => `<div class="budget-category-item"><label><span>${escapeHtml(category)} 예산</span><span class="budget-input"><input data-budget-category="${escapeHtml(category)}" data-formatted-number type="text" inputmode="numeric" value="${formattedNumber(state.budgets.categories[category])}" placeholder="미설정" /><b>원</b></span></label><button type="button" data-budget-category-remove="${escapeHtml(category)}" aria-label="${escapeHtml(category)} 항목 삭제">×</button></div>`).join("");
-  const assigned = state.budgets.days.reduce((sum, value) => sum + value, 0);
-  els.unallocatedBudget.textContent = state.budgets.total ? `미배정 ${formatWon(Math.max(0, state.budgets.total - assigned))}` : "";
-}
-
-function renderLedger() {
-  const selectedExpenseDay = els.expenseDay.value;
-  const selectedExpenseCategory = els.expenseCategory.value;
-  els.expenseDay.innerHTML = `<option value="-1">0일차</option>${state.days.map((_, index) => `<option value="${index}">${index + 1}일차</option>`).join("")}`;
-  els.expenseDay.value = [...els.expenseDay.options].some((option) => option.value === selectedExpenseDay) ? selectedExpenseDay : String(state.activeDay);
-  els.expenseCategory.innerHTML = expenseCategories().map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
-  els.expenseCategory.value = expenseCategories().includes(selectedExpenseCategory) ? selectedExpenseCategory : (expenseCategories()[0] || "");
-  renderExpenseOwners();
-  const commonExpenses = state.expenses.filter((expense) => !expense.owner || expense.owner === "공통");
-  const summaryExpenses = activeExpenseDayFilter === null
-    ? commonExpenses
-    : commonExpenses.filter((expense) => expense.dayIndex === activeExpenseDayFilter);
-  const total = summaryExpenses.reduce((sum, expense) => sum + expenseTotalYen(expense), 0);
-  const displayTotal = ledgerPerPersonMode ? total / participantCount() : total;
-  const selectedDayLabel = activeExpenseDayFilter === null ? "" : `${activeExpenseDayFilter < 0 ? 0 : activeExpenseDayFilter + 1}일차 `;
-  els.ledgerTotalLabel.textContent = ledgerPerPersonMode ? `${selectedDayLabel}1인당 공통 경비` : `${selectedDayLabel}공통 총경비`;
-  els.ledgerTotal.textContent = dualCurrency(displayTotal);
-  els.ledgerAmountToggle.textContent = ledgerPerPersonMode ? "총액 보기" : "1인당 보기";
-  const spentWon = summaryExpenses.reduce((sum, expense) => sum + expenseTotalWon(expense), 0);
-  const totalBudget = activeExpenseDayFilter === null
-    ? state.budgets.total
-    : state.budgets.days[activeExpenseDayFilter + 1] || 0;
-  els.ledgerBudgetStatus.textContent = totalBudget ? `예산 ${formatWon(totalBudget)} · 잔액 ${formatWon(Math.max(0, totalBudget - spentWon))} · ${budgetPercent(spentWon, totalBudget)} 사용` : "예산을 입력하면 잔액과 사용률이 표시됩니다.";
-  els.exchangeRateText.textContent = state.exchangeRate?.rate
-    ? `100엔 ≈ ${formatWon(state.exchangeRate.rate * 100)} · ${state.exchangeRate.date || "최근"} 기준`
-    : "환율을 불러오지 못해 엔화만 표시합니다.";
-  renderRanking();
-  renderBudgetInputs();
-  els.dailyExpenseSummary.innerHTML = [-1, ...state.days.map((_, index) => index)].map((dayIndex) => {
-    const dayTotal = commonExpenses.filter((item) => item.dayIndex === dayIndex).reduce((sum, item) => sum + expenseTotalYen(item), 0);
-    const daySpentWon = commonExpenses.filter((item) => item.dayIndex === dayIndex).reduce((sum, item) => sum + expenseTotalWon(item), 0);
-    const dayBudget = state.budgets.days[dayIndex + 1] || 0;
-    const active = activeExpenseDayFilter === dayIndex;
-    return `<button type="button" class="daily-expense-filter ${active ? "active" : ""}" data-expense-day-filter="${dayIndex}" aria-pressed="${active}"><span>${dayIndex < 0 ? "0일차" : `${dayIndex + 1}일차`}</span><strong>${dualCurrency(dayTotal)}</strong>${dayBudget ? `<small>잔액 ${formatWon(Math.max(0, dayBudget - daySpentWon))} · ${budgetPercent(daySpentWon, dayBudget)}</small>` : ""}</button>`;
-  }).join("") + `<button type="button" class="day-add-button ledger-category-add" data-budget-category-add>+ 항목</button>`;
-  els.dailyExpenseSummary.querySelectorAll("[data-expense-day-filter]").forEach((button) => button.addEventListener("click", () => {
-    const dayIndex = Number(button.dataset.expenseDayFilter);
-    activeExpenseDayFilter = activeExpenseDayFilter === dayIndex ? null : dayIndex;
-    renderLedger();
-  }));
-  const visibleExpenses = activeExpenseCategoryFilter ? summaryExpenses.filter((expense) => expense.category === activeExpenseCategoryFilter) : summaryExpenses;
-  els.categoryExpenseSummary.innerHTML = expenseCategories().map((category) => {
-    const categoryExpenses = summaryExpenses.filter((item) => item.category === category);
-    const categoryTotal = categoryExpenses.reduce((sum, item) => sum + expenseTotalYen(item), 0);
-    const categoryWon = categoryExpenses.reduce((sum, item) => sum + expenseTotalWon(item), 0);
-    const categoryBudget = state.budgets.categories[category] || 0;
-    const active = activeExpenseCategoryFilter === category;
-    return `<button type="button" class="${active ? "active" : ""}" data-expense-category-filter="${escapeHtml(category)}"><span>${escapeHtml(category)}</span><strong>${dualCurrency(categoryTotal)}</strong>${categoryBudget ? `<small>잔액 ${formatWon(Math.max(0, categoryBudget - categoryWon))} · ${budgetPercent(categoryWon, categoryBudget)}</small>` : ""}</button>`;
-  }).join("");
-  els.categoryExpenseSummary.querySelectorAll("[data-expense-category-filter]").forEach((button) => button.addEventListener("click", () => {
-    activeExpenseCategoryFilter = activeExpenseCategoryFilter === button.dataset.expenseCategoryFilter ? null : button.dataset.expenseCategoryFilter;
-    renderLedger();
-  }));
-  if (!visibleExpenses.length) {
-    els.expenseList.innerHTML = `<div class="wishlist-empty">${activeExpenseDayFilter === null ? "아직 기록된 공통 지출이 없습니다." : "이 일차에 기록된 공통 지출이 없습니다."}</div>`;
-    return;
-  }
-  els.expenseList.innerHTML = [...visibleExpenses].sort((a, b) => a.dayIndex - b.dayIndex).map((expense) => `
-    <article class="expense-card">
-      <div class="expense-card-head"><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)} · ${escapeHtml(expense.owner || "공통")}</span><div><button data-expense-edit="${escapeHtml(expense.id)}">수정</button><button data-expense-remove="${escapeHtml(expense.id)}" aria-label="지출 삭제">×</button></div></div>
-      <strong>${escapeHtml(expense.place || expense.title)}</strong>
-      ${expense.place ? `<small>${escapeHtml(expense.title)}</small>` : ""}
-      <div class="expense-amount">${ledgerExpenseDisplay(expense)}</div>
-      ${expense.note ? `<p>${escapeHtml(expense.note)}</p>` : ""}
-    </article>`).join("");
-}
-
-function renderRanking() {
-  if (activeRankingPerson && !state.participants.includes(activeRankingPerson)) activeRankingPerson = null;
-  const ranking = state.participants.map((name, participantIndex) => ({
-    name,
-    participantIndex,
-    total: state.expenses.filter((expense) => expense.owner === name).reduce((sum, expense) => sum + expenseTotalWon(expense), 0),
-  })).sort((a, b) => b.total - a.total);
-  const max = Math.max(1, ...ranking.map((item) => item.total));
-  els.rankingList.innerHTML = ranking.length ? ranking.map((item, index) => `
-    <div class="ranking-row ${activeRankingPerson === item.name ? "active" : ""}">
-      <button type="button" class="ranking-person-main" data-ranking-person="${escapeHtml(item.name)}"><span class="ranking-number">${index + 1}</span><div><strong>${escapeHtml(item.name)}</strong><span class="ranking-bar"><i style="width:${Math.round(item.total / max * 100)}%"></i></span></div><b>${formatWon(item.total)}</b></button>
-      <div class="ranking-person-actions"><button type="button" data-participant-edit="${item.participantIndex}" aria-label="${escapeHtml(item.name)} 이름 수정">수정</button><button type="button" data-participant-remove="${item.participantIndex}" aria-label="${escapeHtml(item.name)} 삭제">×</button></div>
-    </div>`).join("") : `<div class="ranking-empty">여행자를 추가해 주세요.</div>`;
-  els.rankingList.querySelectorAll("[data-ranking-person]").forEach((button) => button.addEventListener("click", () => {
-    activeRankingPerson = button.dataset.rankingPerson;
-    renderRanking();
-    openExpenseForm(activeRankingPerson);
-  }));
-  els.rankingList.querySelectorAll("[data-participant-edit]").forEach((button) => button.addEventListener("click", () => renameParticipant(Number(button.dataset.participantEdit))));
-  els.rankingList.querySelectorAll("[data-participant-remove]").forEach((button) => button.addEventListener("click", () => removeParticipant(Number(button.dataset.participantRemove))));
-  if (!activeRankingPerson) {
-    els.rankingDetails.classList.add("hidden");
-    els.rankingDetails.innerHTML = "";
-    return;
-  }
-  const details = state.expenses.filter((expense) => expense.owner === activeRankingPerson).sort((a, b) => a.dayIndex - b.dayIndex);
-  els.rankingDetails.classList.remove("hidden");
-  els.rankingDetails.innerHTML = `<div class="ranking-detail-head"><strong>${escapeHtml(activeRankingPerson)} 지출 내역</strong><span>${details.length}건</span></div>${details.length ? details.map((expense) => `
-    <article class="ranking-expense"><div><span>${expense.dayIndex < 0 ? "0일차" : `${expense.dayIndex + 1}일차`} · ${escapeHtml(expense.category)}</span><strong>${escapeHtml(expense.place || expense.title)}</strong>${expense.place ? `<small>${escapeHtml(expense.title)}</small>` : ""}</div><b>${dualExpenseCurrency(expenseTotal(expense), expenseCurrency(expense))}</b><div><button data-expense-edit="${escapeHtml(expense.id)}">수정</button><button data-expense-remove="${escapeHtml(expense.id)}">×</button></div></article>`).join("") : `<div class="ranking-empty">아직 개인 지출이 없습니다.</div>`}`;
-}
-
-function openExpenseForm(owner = "공통") {
-  if (!expenseCategories().length) return alert("먼저 + 항목 버튼으로 지출 항목을 추가해 주세요.");
-  editingExpenseId = null;
-  els.expenseForm.reset();
-  renderExpenseOwners(owner);
-  populateExpensePlaces();
-  els.expenseDay.value = String(state.activeDay);
-  els.expenseCurrencyUnit.textContent = "엔";
-  els.expenseForm.classList.remove("hidden");
-  els.expenseForm.scrollIntoView({ behavior: "smooth", block: "center" });
-  setTimeout(() => els.expenseTitle.focus(), 350);
-}
-
-function addParticipant() {
-  const name = prompt("추가할 여행자 이름을 입력하세요.")?.trim();
-  if (!name) return;
-  if (name === "공통" || state.participants.includes(name)) return alert("이미 사용 중인 이름입니다.");
-  state.participants.push(name);
-  saveState();
-  renderLedger();
-}
-
-function renameParticipant(index) {
-  const oldName = state.participants[index];
-  if (!oldName) return;
-  const name = prompt("새 이름을 입력하세요.", oldName)?.trim();
-  if (!name || name === oldName) return;
-  if (name === "공통" || state.participants.some((participant, participantIndex) => participantIndex !== index && participant === name)) return alert("이미 사용 중인 이름입니다.");
-  state.participants[index] = name;
-  state.expenses.forEach((expense) => { if (expense.owner === oldName) expense.owner = name; });
-  if (activeRankingPerson === oldName) activeRankingPerson = name;
-  saveState();
-  renderLedger();
-}
-
-function removeParticipant(index) {
-  const name = state.participants[index];
-  if (!name) return;
-  const expenseCount = state.expenses.filter((expense) => expense.owner === name).length;
-  const message = expenseCount
-    ? `${name}님을 삭제하면 기존 지출 ${expenseCount}건은 공통 지출로 변경됩니다. 삭제할까요?`
-    : `${name}님을 삭제할까요?`;
-  if (!confirm(message)) return;
-  state.participants.splice(index, 1);
-  state.expenses.forEach((expense) => { if (expense.owner === name) expense.owner = "공통"; });
-  if (activeRankingPerson === name) activeRankingPerson = null;
-  saveState();
-  renderLedger();
 }
 
 function placeRatingsMarkup(place) {
@@ -1339,7 +966,7 @@ function manualTimeToTimeline(value, currentClock) {
 export async function initMap() {
   const { Map } = await google.maps.importLibrary("maps");
   map2d = new Map(els.map, {
-    center: DEFAULT_CENTER,
+    center: tripCenter(),
     zoom: 15,
     mapId: "DEMO_MAP_ID",
     mapTypeControl: false,
@@ -1408,21 +1035,3 @@ export async function drawMap() {
 function formatMinutes(minutes) { return minutes < 60 ? `${minutes}분` : `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`; }
 function timeToMinutes(time) { const [h, m] = time.split(":").map(Number); return h * 60 + m; }
 function formatClock(minutes) { return `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`; }
-
-async function refreshExchangeRate() {
-  if (state.exchangeRate?.updatedAt && Date.now() - new Date(state.exchangeRate.updatedAt).getTime() < 3 * 24 * 60 * 60 * 1000) {
-    renderLedger();
-    return;
-  }
-  try {
-    const response = await fetch("https://api.frankfurter.dev/v2/rate/JPY/KRW");
-    if (!response.ok) throw new Error("환율 조회 실패");
-    const data = await response.json();
-    if (!data.rate) throw new Error("환율 정보 없음");
-    state.exchangeRate = { rate: Number(data.rate), date: data.date || "", updatedAt: new Date().toISOString() };
-    saveState();
-  } catch (error) {
-    console.info(error.message);
-  }
-  renderLedger();
-}

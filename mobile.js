@@ -1,8 +1,8 @@
 import {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, refreshRoute, refreshHotelDistances, bootSupabase,
-  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
-  fillMissingPlaces, legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
-  getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, DEFAULT_CENTER, tripReady,
+  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
+  fillMissingPlaces, legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, moveInsertionBounds, normalizeSelectedHotel,
+  getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
 } from "./app.js";
 import { GROUPS, groupOf, kindOf, openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
 
@@ -14,7 +14,7 @@ const PAGE_SIZE = 6;
 const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
 const CARDS = { YES: "카드 가능", NO: "카드 불가능" };
-const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "days", "wishlist", "expenses", "budgets", "mapHiddenKeys", "selectedHotel", "activeDay"];
+const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "destination", "days", "wishlist", "mapHiddenKeys", "selectedHotel", "activeDay"];
 const AIRPORT = { placeId: null, name: "간사이국제공항", address: "", location: { lat: 34.4347, lng: 135.244 }, category: "공항", stayMinutes: 0, isFixed: true, fixedRole: "airport_arrival" };
 const MAX_DAYS = 30;
 const COVER_SIZE = 168;
@@ -123,7 +123,7 @@ window.addEventListener("popstate", () => {
   scrollTo(0, same ? closed.scroll : 0);
   if (same) $(".m-pager")?.scrollTo(closed.page, 0);
   syncDots();
-  if (same && closed.name === "DATES" && draft.edit) openEdit();
+  if (same && draft.edit && (closed.name === "DATES" || closed.mode === "destination")) openEdit();
 });
 
 function toast(text, label = "", action = null, stay = false) {
@@ -364,35 +364,40 @@ function detailView(view) {
 }
 
 function searchView({ mode }) {
-  const label = { hotel: "숙소 검색", start: "출발할 곳 검색" }[mode] || "장소를 검색해 추가";
+  const label = { hotel: "숙소 검색", start: "출발할 곳 검색", destination: "여행지 검색" }[mode] || "장소를 검색해 추가";
   return `<header class="m-head"><button class="m-back" data-act="back" aria-label="뒤로">${svg("뒤로")}</button><label class="m-search">${svg("검색")}<input type="search" enterkeyhint="search" autocomplete="off" placeholder="${label}" aria-label="${label}" value="${escapeHtml(search.query)}" /></label></header><div class="m-results"></div>${foot()}`;
 }
 
 function drawResults() {
   const { mode } = currentView();
-  const hint = { hotel: "숙소 이름이나 주소로 찾아요", start: "출발할 곳 이름이나 주소로 찾아요" }[mode] || "가게 이름이나 라멘, 카페처럼 종류로 찾아요";
+  const hint = { hotel: "숙소 이름이나 주소로 찾아요", start: "출발할 곳 이름이나 주소로 찾아요", destination: "도시나 섬 이름으로 찾아요" }[mode] || "가게 이름이나 라멘, 카페처럼 종류로 찾아요";
   const known = new Set(mode ? [] : state.wishlist.map((place) => place.placeId));
   const row = (place) => {
     const id = escapeHtml(place.placeId);
     const button = known.has(place.placeId) ? `<span class="m-added">추가됨</span>` : `<button class="m-add" data-act="addResult" data-id="${id}">${mode ? "선택" : "추가"}</button>`;
     return `<article class="m-result"><button class="m-open" data-act="result" data-id="${id}"><span class="m-copy"><b>${escapeHtml(place.name)}</b><small>${star(place.rating)}${kindLine(place, metersTo(place))}</small></span></button>${button}</article>`;
   };
-  $(".m-results").innerHTML = search.places.length
+  const town = ({ name, area }, index) => {
+    const open = `data-act="town" data-index="${index}"`;
+    return `<article class="m-result"><button class="m-open" ${open}><span class="m-copy"><b>${escapeHtml(name)}</b><small>${escapeHtml(area)}</small></span></button><button class="m-add" ${open}>선택</button></article>`;
+  };
+  $(".m-results").innerHTML = search.places.length && mode === "destination" ? `<div class="m-towns">${search.places.map(town).join("")}</div>` : search.places.length
     ? `<div class="m-info"><span>검색 결과 ${search.places.length}곳</span>${sortMenu(search.sort, ["NEAR", "RATING"], false)}</div>${sortBy(search.places, search.sort).map(row).join("")}`
     : `<p class="m-hint">${search.message || hint}</p>`;
 }
 
 async function runSearch() {
   const query = search.query;
+  const forTown = currentView().mode === "destination";
   Object.assign(search, { places: [], message: query && "찾는 중" });
   if (currentView().name === "SEARCH") drawResults();
   if (!query) return;
   let next;
   try {
-    const found = await needMaps() && await findPlaces(query, ["rating"]);
+    const found = await needMaps() && await (forTown ? findDestinations(query) : findPlaces(query, ["rating"]));
     next = !found ? { message: "지도 연결이 안 돼서 지금은 찾을 수 없어요" } : {
       message: "찾는 곳이 없어요",
-      places: found.filter((source) => source.location).map((source) => ({
+      places: forTown ? found : found.filter((source) => source.location).map((source) => ({
         source, placeId: source.id, name: source.displayName || "이름 없음", address: source.formattedAddress || "", rating: Number(source.rating) || null,
         location: { lat: source.location.lat(), lng: source.location.lng() }, category: inferCategory(`${query} ${source.displayName || ""}`, source.primaryType),
       })),
@@ -423,6 +428,24 @@ function chooseResult(place) {
   if (done) back();
 }
 
+async function chooseTown(town) {
+  const view = currentView();
+  const target = draft;
+  if (view.choosing) return;
+  view.choosing = true;
+  try {
+    const destination = await destinationOf(town);
+    if (currentView() !== view) return;
+    target.destination = destination;
+    if (!target.edit && (!target.name || target.name === target.townName)) target.name = target.townName = `${town.name.slice(0, 27)} 여행`;
+    back();
+  } catch (error) {
+    console.error(error);
+    view.choosing = false;
+    toast("여행지를 고르지 못했어요");
+  }
+}
+
 function setHotel(place) {
   const changed = change(() => {
     state.selectedHotel = normalizeSelectedHotel(place);
@@ -445,7 +468,7 @@ function setStart(dayIndex, stop) {
 function airportStop() {
   const known = state.days.flatMap((day) => day.stops).find((stop) => stop.fixedRole === "airport_arrival");
   if (known) return known;
-  return straightDistance(AIRPORT.location, getHotelStop()?.location || DEFAULT_CENTER) < 150000 ? { ...AIRPORT, fixedTime: state.startTime } : null;
+  return straightDistance(AIRPORT.location, getHotelStop()?.location || tripCenter()) < 150000 ? { ...AIRPORT, fixedTime: state.startTime } : null;
 }
 
 function hotels() {
@@ -467,7 +490,9 @@ function tripView() {
 const cover = (uri) => `<span class="m-photo">${uri ? `<img src="${uri}" alt="" />` : svg("여행")}</span>`;
 const tripWhen = (start, days) => start ? `${dateText(start, days)}, ${days === 1 ? "하루" : `${days}일간`}` : "날짜 미정";
 const coverField = () => `<label class="m-cover">${cover(draft.photo)}<b>${draft.photo ? "사진 바꾸기" : "사진 추가"}</b><input type="file" accept="image/*" /></label>`;
-const dateButton = () => `<button type="button" class="m-date ${draft.start ? "" : "m-gray"}" data-act="dates">${draft.start ? tripWhen(draft.start, draft.days) : "날짜 고르기"}</button>`;
+const pickButton = (act, value, empty) => `<button type="button" class="m-date ${value ? "" : "m-gray"}" data-act="${act}">${value || empty}</button>`;
+const dateButton = () => pickButton("dates", draft.start && tripWhen(draft.start, draft.days), "날짜 고르기");
+const townButton = () => pickButton("destination", escapeHtml(draft.destination?.name), "어디로 가세요?");
 
 function loadTrips() {
   tripReady.then(() => supabase ? listTrips() : trips).then((list) => { trips = list; if (currentView().name === "TRIP") draw(); }, () => toast("여행 목록을 불러오지 못했어요"));
@@ -476,7 +501,7 @@ function loadTrips() {
 function openEdit() {
   ask({
     title: "여행 수정", label: "저장", action: saveTrip,
-    fields: `${coverField()}<label class="m-field">여행 이름<input name="name" required autocomplete="off" maxlength="30" pattern=".*\\S.*" enterkeyhint="done" value="${escapeHtml(draft.name)}" /></label><label class="m-field">날짜${dateButton()}</label>`,
+    fields: `${coverField()}<label class="m-field">여행지${townButton()}</label><label class="m-field">여행 이름<input name="name" required autocomplete="off" maxlength="30" pattern=".*\\S.*" enterkeyhint="done" value="${escapeHtml(draft.name)}" /></label><label class="m-field">날짜${dateButton()}</label>`,
     foot: `<button type="button" class="m-remove">여행 삭제</button>`,
   });
   const leave = (next) => () => {
@@ -484,7 +509,7 @@ function openEdit() {
     confirmBox.onclose = () => next();
     confirmBox.close();
   };
-  confirmBox.querySelector(".m-date").onclick = leave(actions.dates);
+  for (const act of ["dates", "destination"]) confirmBox.querySelector(`[data-act=${act}]`).onclick = leave(actions[act]);
   confirmBox.querySelector(".m-remove").onclick = leave(askRemove);
 }
 
@@ -503,24 +528,21 @@ async function askRemove() {
 
 function pushDay() {
   state.days.push({ startTime: "10:00", stops: [], legs: [] });
-  state.budgets.days.push(0);
-  state.budgets.manualDays.push(false);
 }
 
 function saveTrip(data) {
   draft.name = data.get("name").trim();
-  const { name, photo, start, days, picked } = draft;
+  const { name, photo, start, days, picked, destination } = draft;
   const count = state.days.length;
   const gone = picked ? state.days.slice(days).flatMap((day) => day.stops) : [];
   const places = gone.filter(isVisit).length;
   const action = () => change(() => {
-    Object.assign(state, { tripName: name, tripPhoto: photo });
+    Object.assign(state, { tripName: name, tripPhoto: photo, destination });
     closeStop();
     if (!picked) return;
     state.startDate = start;
     while (state.days.length > days) removeDay(state, state.days.length - 1);
     while (state.days.length < days) pushDay();
-    distributeDayBudgets(state.budgets);
     state.activeDay = Math.min(state.activeDay, days - 1);
   }, "여행을 수정했어요");
   if (gone.every((stop) => stop.isFixed)) return action();
@@ -583,7 +605,7 @@ const VIEWS = {
   SEARCH: searchView,
   TRIP: tripView,
   DATES: datesView,
-  NEW: () => formView("새 여행 만들기", "new", `${coverField()}${field("여행 이름", `name="name" maxlength="30" pattern=".*\\S.*" placeholder="교토 여행" value="${escapeHtml(draft.name)}"`)}<label>날짜${dateButton()}</label>${pinField("일행이 링크로 들어올 때 물어봐요", draft.pin)}`, "만들기"),
+  NEW: () => formView("새 여행 만들기", "new", `${coverField()}<label>여행지${townButton()}</label>${field("여행 이름", `name="name" maxlength="30" pattern=".*\\S.*" placeholder="교토 여행" value="${escapeHtml(draft.name)}"`)}<label>날짜${dateButton()}</label>${pinField("일행이 링크로 들어올 때 물어봐요", draft.pin)}`, "만들기"),
   JOIN: ({ link = "" }) => formView("링크로 참여하기", "join", field("받은 링크", `name="link" inputmode="url" placeholder="여행 링크 붙여넣기" value="${escapeHtml(link)}"`) + pinField("링크를 보낸 사람에게 물어보세요"), "참여하기"),
 };
 
@@ -658,7 +680,6 @@ const actions = {
     const day = state.days.length + 1;
     const action = () => change(() => {
       pushDay();
-      distributeDayBudgets(state.budgets);
       state.activeDay = state.days.length - 1;
       closeStop();
     }, `${day}일차를 추가했어요`);
@@ -669,7 +690,6 @@ const actions = {
     const count = state.stops.filter(isVisit).length;
     const action = () => change(() => {
       removeDay(state, index);
-      distributeDayBudgets(state.budgets);
       state.activeDay = Math.min(index, state.days.length - 1);
       closeStop();
     }, `${index + 1}일차를 삭제했어요`);
@@ -679,7 +699,7 @@ const actions = {
   addFree() {
     const action = (data) => {
       const name = data.get("name").trim();
-      const location = { ...(getHotelStop()?.location || DEFAULT_CENTER) };
+      const location = { ...(getHotelStop()?.location || tripCenter()) };
       change(() => { addStops(state.activeDay, [{ isCustom: true, name, placeId: null, address: "", location, stayMinutes: 0 }]); closeStop(); }, `${josa(name, "을/를")} 추가했어요`);
     };
     ask({ title: "자유 일정 추가", label: "추가", action, fields: `<input class="m-text" name="name" required pattern=".*\\S.*" maxlength="30" autocomplete="off" enterkeyhint="done" placeholder="예) 자유시간" aria-label="자유 일정 이름" />` });
@@ -780,8 +800,10 @@ const actions = {
     actions.info({ info: "hotel" });
   },
   openTrip: (data) => openTrip(data.id),
-  newTrip() { draft = { name: "", pin: "", photo: "", start: null, days: 1 }; open("NEW"); },
-  editTrip() { draft = { edit: true, name: state.tripName, photo: state.tripPhoto, start: state.startDate, days: state.days.length }; openEdit(); },
+  newTrip() { draft = { name: "", pin: "", photo: "", destination: null, start: null, days: 1 }; open("NEW"); },
+  editTrip() { draft = { edit: true, name: state.tripName, photo: state.tripPhoto, destination: state.destination, start: state.startDate, days: state.days.length }; openEdit(); },
+  destination: () => openSearch("destination"),
+  town: (data) => chooseTown(search.places[Number(data.index)]),
   dates() {
     const { start, days } = draft;
     const now = new Date();
@@ -829,7 +851,10 @@ const forms = {
     else change(() => { stop.note = data.get("note").trim(); });
     draw();
   },
-  new: (data) => createTrip(data.get("name").trim(), data.get("pin"), { days: draft.days, startDate: draft.start, tripPhoto: draft.photo }),
+  async new(data) {
+    if (!draft.destination) throw new Error("여행지를 골라 주세요");
+    await createTrip(data.get("name").trim(), data.get("pin"), { days: draft.days, startDate: draft.start, tripPhoto: draft.photo, destination: draft.destination });
+  },
   async join(data) {
     const tripId = tripIdOf(data.get("link").trim());
     if (!tripId) throw new Error("링크를 다시 확인해 주세요");
