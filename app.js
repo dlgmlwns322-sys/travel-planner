@@ -40,6 +40,7 @@ state.days.forEach((day) => day.legs.forEach((leg, index) => {
   if (leg?.walking && !leg.walking.estimated && origin && next && leg.key === routeLegKey(origin, legDestination(next))) walkCache.set(walkKey(origin, legDestination(next)), Promise.resolve(leg.walking));
 }));
 let cloudReady = false;
+let left = false;
 let supabase = null;
 const clientInstanceId = crypto.randomUUID();
 
@@ -143,6 +144,7 @@ function saveState() {
 }
 
 function saveLocalState() {
+  if (left) return;
   localSaveTimer ||= setTimeout(writeLocalState, 300);
   if (document.hidden) writeLocalState();
 }
@@ -264,6 +266,7 @@ async function shareTrip(pin) {
   cloudReady = true;
   await saveToCloud();
   if (cloudSaveFailed) return false;
+  localStorage.removeItem(`${STORAGE_KEY_PREFIX}:draft`);
   subscribeToTripChanges();
   setCloudUi("공유 저장됨", "변경 내용이 일행 화면에 실시간 반영됩니다.", "공유 링크 복사");
   return true;
@@ -311,6 +314,28 @@ async function createTrip(name, pin, { days = 1, ...look } = {}) {
   if (initialized.error) throw new Error("여행은 생성됐지만 초기화하지 못했습니다. 여행 목록에서 다시 열어 주세요.");
   localStorage.removeItem(`${STORAGE_KEY_PREFIX}:${data}`);
   openTrip(data);
+}
+
+async function callOnTrip(name) {
+  if (!activeTripId) return 1;
+  if (!supabase) throw new Error("공유 저장에 연결되지 않아 여행을 삭제할 수 없음");
+  const { data, error } = await supabase.rpc(name, { p_trip_id: activeTripId });
+  if (error) throw error;
+  return data;
+}
+
+const countTripMembers = () => callOnTrip("namba_trip_member_count");
+
+async function leaveTrip() {
+  await callOnTrip("namba_leave_trip");
+  left = true;
+  cloudReady = false;
+  clearTimeout(localSaveTimer);
+  localSaveTimer = 0;
+  localStorage.removeItem(storageKey());
+  window.addEventListener("pageshow", () => location.reload());
+  const [next] = supabase ? await listTrips().catch(() => []) : [];
+  location.replace(next ? `${location.pathname}?trip=${encodeURIComponent(next.id)}` : location.pathname);
 }
 
 async function openSharedTrip(tripId, silent = false) {
@@ -1183,7 +1208,7 @@ function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) 
 
 export {
   state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
-  saveState, saveToCloud, switchDay, needMaps, setCategory, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, setCloudUi, setMapStatus,
+  saveState, saveToCloud, switchDay, needMaps, setCategory, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, setCloudUi, setMapStatus,
   findPlaces, DETAIL_FIELDS, placeDetails, placeMeta, inferCategory, refreshHotelDistances, fillMissingPlaces,
   legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, DEFAULT_CENTER,

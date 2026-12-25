@@ -239,6 +239,7 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-text { height: 50px; margin-top: 20px; padding: 0 16px; }
 #mobileConfirm .m-cover { display: grid; gap: 8px; justify-items: center; margin-top: 20px; }
 #mobileConfirm .m-cover .m-photo { width: 72px; height: 72px; }
+#mobileConfirm .m-remove { display: block; margin: 8px auto -12px; padding: 12px 20px; color: var(--red); font-size: 14px; font-weight: 600; line-height: 20px; }
 .m-cover ~ .m-field input { height: 50px; padding: 0 16px; }
 #mobileConfirm div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
 

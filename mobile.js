@@ -1,6 +1,6 @@
 import {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, refreshRoute, refreshHotelDistances, bootSupabase,
-  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, needMaps, findPlaces, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
+  shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, findPlaces, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
   fillMissingPlaces, legOrigin, legDestination, chooseRecommendedRoute, estimateWalkingRoute, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, DEFAULT_CENTER, tripReady,
 } from "./app.js";
@@ -159,8 +159,8 @@ export function askPin() {
   return "";
 }
 
-function ask({ title, note = "", fields = "", label, danger = false, action, cancel }) {
-  confirmBox.innerHTML = `<form method="dialog"><strong>${title}</strong>${note ? `<p>${note}</p>` : ""}${fields}<div><button type="button" class="m-line-button">취소</button><button class="${danger ? "m-danger" : "m-main"}" value="ok">${label}</button></div></form>`;
+function ask({ title, note = "", fields = "", label, danger = false, action, cancel, foot = "" }) {
+  confirmBox.innerHTML = `<form method="dialog"><strong>${title}</strong>${note ? `<p>${note}</p>` : ""}${fields}<div><button type="button" class="m-line-button">취소</button><button class="${danger ? "m-danger" : "m-main"}" value="ok">${label}</button></div>${foot}</form>`;
   confirmBox.querySelector(".m-line-button").onclick = () => confirmBox.close();
   confirmBox.returnValue = "";
   confirmBox.onclose = () => { if (confirmBox.returnValue === "ok") action(new FormData(confirmBox.firstChild)); else cancel?.(); };
@@ -477,12 +477,28 @@ function openEdit() {
   ask({
     title: "여행 수정", label: "저장", action: saveTrip,
     fields: `${coverField()}<label class="m-field">여행 이름<input name="name" required autocomplete="off" maxlength="30" pattern=".*\\S.*" enterkeyhint="done" value="${escapeHtml(draft.name)}" /></label><label class="m-field">날짜${dateButton()}</label>`,
+    foot: `<button type="button" class="m-remove">여행 삭제</button>`,
   });
-  confirmBox.querySelector(".m-date").onclick = () => {
+  const leave = (next) => () => {
     draft.name = confirmBox.querySelector("[name=name]").value;
+    confirmBox.onclose = () => next();
     confirmBox.close();
-    actions.dates();
   };
+  confirmBox.querySelector(".m-date").onclick = leave(actions.dates);
+  confirmBox.querySelector(".m-remove").onclick = leave(askRemove);
+}
+
+async function askRemove() {
+  const failed = (error) => { console.error(error); toast("여행을 삭제하지 못했어요"); };
+  try {
+    const shared = await countTripMembers() > 1;
+    ask({
+      title: `${escapeHtml(josa(state.tripName, "을/를"))} 삭제할까요?`, note: shared ? "일행에게는 그대로 남아요" : "되돌릴 수 없어요", label: "삭제", danger: true, cancel: openEdit,
+      action: () => leaveTrip().catch(failed),
+    });
+  } catch (error) {
+    failed(error);
+  }
 }
 
 function pushDay() {
