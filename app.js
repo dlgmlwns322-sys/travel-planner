@@ -1,4 +1,4 @@
-import { withoutCopies } from "./logic.js";
+import { mergeTrip, withoutCopies } from "./logic.js";
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
@@ -45,7 +45,8 @@ const clientInstanceId = crypto.randomUUID();
 
 const uiReady = startUi();
 narrow.addEventListener("change", startUi);
-window.addEventListener("pagehide", writeLocalState);
+window.addEventListener("pagehide", keepBeforeLeaving);
+window.addEventListener("online", () => { if (cloudSaveFailed) saveToCloud(); });
 const pcShell = document.querySelector(".app-shell");
 pcShell.inert = Boolean(activeTripId);
 const tripReady = bootSupabase().finally(() => { pcShell.inert = false; });
@@ -83,10 +84,10 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved?.days) {
       const days = normalizeDays(saved.days);
-      return { tripName: saved.tripName || "오사카 여행", activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), stopsVersion: saved.stopsVersion ?? null };
+      return { tripName: saved.tripName || "오사카 여행", activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), stopsVersion: saved.stopsVersion ?? null, unsavedBase: saved.unsavedBase ?? null };
     }
   } catch {}
-  return { tripName: "오사카 여행", activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, stopsVersion: null };
+  return { tripName: "오사카 여행", activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, stopsVersion: null, unsavedBase: null };
 }
 
 function normalizeSelectedHotel(value) {
@@ -143,6 +144,17 @@ function saveState() {
 
 function saveLocalState() {
   localSaveTimer ||= setTimeout(writeLocalState, 300);
+  if (document.hidden) writeLocalState();
+}
+
+function markUnsaved() {
+  state.unsavedBase = lastCloudSnapshot;
+  saveLocalState();
+}
+
+function keepBeforeLeaving() {
+  if (cloudSavePending || cloudSaveInFlight) markUnsaved();
+  writeLocalState();
 }
 
 function writeLocalState() {
@@ -300,7 +312,9 @@ async function openSharedTrip(tripId, silent = false) {
   if (!silent) setCloudUi("공유 여행 확인 중", "저장된 일정을 불러오고 있습니다.", "확인 중");
   const loadTrip = (version) => supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
   const request = ++changeCount;
-  let loaded = await loadTrip(state.stopsVersion);
+  const { unsavedBase } = state;
+  const unsaved = unsavedBase != null;
+  let loaded = await loadTrip(unsaved ? null : state.stopsVersion);
   if (loaded.error) throw loaded.error;
   if (cloudReady && request !== changeCount) {
     scheduleRealtimeRefresh();
@@ -320,6 +334,11 @@ async function openSharedTrip(tripId, silent = false) {
     loaded = await loadTrip(null);
     if (loaded.error) throw loaded.error;
     if (!loaded.data) throw new Error("여행을 찾을 수 없습니다.");
+  }
+  const cloudTrip = loaded.data;
+  if (unsaved) {
+    const { rows, plannerData: mine } = cloudPayload();
+    loaded.data = mergeTrip(JSON.parse(unsavedBase || "[]"), [state.startTime, rows, mine], cloudTrip);
   }
   const stopsRows = loaded.data.stops;
   const keptDays = stopsRows ? [] : state.days.map((day) => day.stops);
@@ -381,8 +400,13 @@ async function openSharedTrip(tripId, silent = false) {
   lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
   const loadedPayload = cloudPayload();
-  lastCloudSnapshot = JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
+  lastCloudSnapshot = JSON.stringify(unsaved ? [cloudTrip.start_time?.slice(0, 5), cloudTrip.stops, cloudTrip.planner_data] : [state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
+  cloudSaveFailed = false;
   cloudStopsVersion = loaded.data.stops_version;
+  if (unsaved) {
+    saveState();
+    markUnsaved();
+  }
   settleStopsVersion();
   fillMissingPlaces();
   repairBrokenPhotos();
@@ -400,7 +424,8 @@ function wishlistById() {
 }
 
 function settleStopsVersion() {
-  if (cloudSavePending || cloudSaveInFlight) return;
+  if (cloudSavePending || cloudSaveInFlight || cloudSaveFailed) return;
+  state.unsavedBase = null;
   state.stopsVersion = cloudStopsVersion;
   saveLocalState();
 }
@@ -422,6 +447,7 @@ async function saveToCloud() {
     scheduleCloudSave();
     return;
   }
+  if (cloudSaveFailed) return openSharedTrip(activeTripId, true).catch(failCloudSave);
   const { rows, plannerData } = cloudPayload();
   const snapshot = JSON.stringify([state.startTime, rows, plannerData]);
   if (snapshot === lastCloudSnapshot) return settleStopsVersion();
@@ -525,6 +551,7 @@ function setCategory(place, category, group) {
 function failCloudSave(error) {
   cloudSaveInFlight = false;
   cloudSaveFailed = true;
+  markUnsaved();
   setCloudUi("저장 실패", error.message || "다시 시도해 주세요.", "다시 시도", true);
 }
 
@@ -596,14 +623,16 @@ function hashText(text) {
 let refreshWhenVisible = false;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    writeLocalState();
+    keepBeforeLeaving();
     if (!cloudSavePending || cloudSaveInFlight) return;
     clearTimeout(cloudSaveTimer);
     cloudSavePending = false;
     saveToCloud();
     return;
   }
-  if (refreshWhenVisible) {
+  if (cloudSaveFailed) {
+    saveToCloud();
+  } else if (refreshWhenVisible) {
     refreshWhenVisible = false;
     scheduleRealtimeRefresh();
   } else {

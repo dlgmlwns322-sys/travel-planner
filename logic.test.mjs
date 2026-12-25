@@ -1,5 +1,24 @@
 import assert from "node:assert/strict";
-import { groupOf, kindOf, openHours, josa, removeDay, withoutCopies } from "./logic.js";
+import { groupOf, kindOf, openHours, josa, mergeTrip, removeDay, withoutCopies } from "./logic.js";
+
+const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
+const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
+const was = ["10:00", [row("가", 0), row("나", 1), row("다", 2, { note: "처음" }), list("가", 1000000)], { dayCount: 2, expenses: [{ id: 1, title: "점심", amount: 10 }, { id: 2, title: "택시", amount: 5 }], participants: ["민"], selectedHotel: { placeId: "h1", name: "첫 숙소" } }];
+const mine = ["10:00", [row("가", 0), row("다", 1, { note: "내 메모", dayIndex: 1 }), row("내것", 2), list("가", 1000000), list("새곳", 1000001)], { dayCount: 3, expenses: [{ id: 1, title: "점심", amount: 12 }], participants: ["민", "나"], selectedHotel: { placeId: "h2", name: "내 숙소" } }];
+const theirs = {
+  name: "여행", start_time: "10:00:00", updated_at: "u", stops_version: 7,
+  stops: [row("가", 0, { note: "일행 메모", dayIndex: 0 }), row("나", 1, { note: "지운 곳" }), row("다", 2, { dayIndex: 0, note: "처음" }, { stay_minutes: 90 }), row("일행것", 3), list("가", 1000000, { rating: 4 }), list("일행곳", 1000001)],
+  planner_data: { writerId: "w", participants: ["민", "수"], dayCount: 2, expenses: [{ id: 2, title: "택시", amount: 7 }, { id: 3, title: "일행 것", amount: 1 }, { title: "점심 저녁", id: 1, amount: 10 }], selectedHotel: { placeId: "h3", name: "일행 숙소", address: "다른 주소" } },
+};
+const merged = mergeTrip(was, mine, structuredClone(theirs));
+assert.deepEqual(merged.stops.map((stop) => [stop.name, stop.planner_meta.note, stop.planner_meta.dayIndex]), [["가", "일행 메모", 0], ["다", "내 메모", 1], ["내것", undefined, 0], ["일행것", undefined, 0], ["가", undefined, 0], ["새곳", undefined, 0], ["일행곳", undefined, 0]]);
+assert.equal(merged.stops[1].stay_minutes, 90);
+assert.equal(merged.stops[4].planner_meta.rating, 4);
+assert.deepEqual(merged.planner_data, { writerId: "w", participants: ["민", "나", "수"], dayCount: 3, expenses: [{ id: 1, title: "점심 저녁", amount: 12 }, { id: 3, title: "일행 것", amount: 1 }], selectedHotel: { placeId: "h2", name: "내 숙소" } });
+assert.deepEqual([merged.start_time, merged.name, merged.updated_at, merged.stops_version], ["10:00:00", "여행", "u", 7]);
+assert.deepEqual(mergeTrip(was, was, structuredClone(theirs)).stops, theirs.stops);
+assert.deepEqual(mergeTrip([], mine, { stops: [], planner_data: {} }).stops, mine[1]);
+assert.deepEqual(mergeTrip(was, ["10:00", [...was[1], row("가", 3)], {}], { stops: was[1], planner_data: {} }).stops.map((stop) => stop.name), ["가", "나", "다", "가", "가"]);
 
 const saved = { category: "우동", photoUri: "a", rating: 4, openingHours: { periods: [1] }, isReservable: true };
 assert.deepEqual(withoutCopies({ ...saved, openingHours: { periods: [1] }, note: "", customEnd: null, dayIndex: 0, isReservable: false }, saved), { category: "우동", dayIndex: 0, isReservable: false });

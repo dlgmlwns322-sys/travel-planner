@@ -18,6 +18,47 @@ export function withoutCopies(place, saved = {}) {
   return Object.fromEntries(Object.entries(place).filter(([key, value]) => OWN_FIELDS.has(key) || (value != null && value !== "" && (saved[key] === undefined || JSON.stringify(value) !== JSON.stringify(saved[key])))));
 }
 
+const tidy = (value) => {
+  if (Array.isArray(value)) return value.map(tidy);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, tidy(value[key])]).filter(([, item]) => item !== null));
+  return value === "" ? null : value ?? null;
+};
+const keepMine = (base, mine, theirs) => JSON.stringify(tidy(mine)) === JSON.stringify(tidy(base)) ? theirs : mine;
+const mergeFields = (rules = {}) => (base, mine, theirs) => Object.fromEntries(Object.keys({ ...theirs, ...mine })
+  .map((key) => [key, (rules[key] || keepMine)(base?.[key], mine?.[key], theirs?.[key])]));
+const mergeList = (keyOf, merge) => (...lists) => {
+  const [base, mine, theirs] = lists.map((list) => {
+    const seen = new Map();
+    return new Map((list || []).map((item) => {
+      const key = String(keyOf(item));
+      seen.set(key, (seen.get(key) || 0) + 1);
+      return [`${key}#${seen.get(key)}`, item];
+    }));
+  });
+  return [
+    ...[...mine].filter(([key]) => theirs.has(key) || !base.has(key)).map(([key, item]) => theirs.has(key) ? merge(base.get(key), item, theirs.get(key)) : item),
+    ...[...theirs].filter(([key]) => !mine.has(key) && !base.has(key)).map(([, item]) => item),
+  ];
+};
+const mergeStops = mergeList(
+  (row) => [Boolean(row.planner_meta?.isWishlist), Boolean(row.planner_meta?.isHotelReturn), row.place_id || row.name],
+  mergeFields({ planner_meta: mergeFields({ alternatives: mergeList((place) => place.placeId || place.name, keepMine) }) }),
+);
+const mergePlanner = mergeFields({
+  expenses: mergeList((expense) => expense.id, mergeFields()),
+  participants: mergeList((name) => name, keepMine),
+  mapHiddenKeys: mergeList((key) => key, keepMine),
+});
+
+export function mergeTrip([baseStart, baseStops, basePlanner], [start, stops, planner], theirs) {
+  return {
+    ...theirs,
+    start_time: keepMine(baseStart, start, theirs.start_time),
+    stops: mergeStops(baseStops, stops, theirs.stops).sort((first, second) => first.sort_order - second.sort_order || 0),
+    planner_data: mergePlanner(basePlanner, planner, theirs.planner_data),
+  };
+}
+
 export function openHours(hours, weekday) {
   const periods = (hours?.periods || []).filter((period) => period.open);
   if (!periods.length) return null;
