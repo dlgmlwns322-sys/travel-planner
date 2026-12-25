@@ -26,7 +26,7 @@ let realtimeRefreshTimer;
 let realtimeChannel;
 let realtimeVersionTimer;
 let cloudSavePending = false;
-let editCount = 0;
+let changeCount = 0;
 let cloudSaveInFlight = false;
 let realtimeLive = false;
 let lastKnownCloudUpdate = "";
@@ -46,7 +46,9 @@ const clientInstanceId = crypto.randomUUID();
 const uiReady = startUi();
 narrow.addEventListener("change", startUi);
 window.addEventListener("pagehide", writeLocalState);
-const tripReady = bootSupabase();
+const pcShell = document.querySelector(".app-shell");
+pcShell.inert = Boolean(activeTripId);
+const tripReady = bootSupabase().finally(() => { pcShell.inert = false; });
 tripReady.then(() => activeTripId || fillMissingPlaces());
 
 async function startUi() {
@@ -133,7 +135,7 @@ function attachActiveDayAccessors(target) {
 }
 
 function saveState() {
-  editCount += 1;
+  changeCount += 1;
   state.stopsVersion = null;
   saveLocalState();
   scheduleCloudSave();
@@ -190,8 +192,8 @@ async function showRoute() {
   if (!state.legs.some((leg) => leg?.isLoading)) return;
   await needMaps();
   if (version !== legCalculationVersion) return;
-  if (mapsReady) await calculateLegs();
-  else state.legs = readyLegs(state.stops);
+  if (!mapsReady) state.legs = readyLegs(state.stops);
+  else if (!await calculateLegs()) return;
   saveLocalState();
   paintRoute();
 }
@@ -297,10 +299,10 @@ async function createTrip(name, pin) {
 async function openSharedTrip(tripId, silent = false) {
   if (!silent) setCloudUi("공유 여행 확인 중", "저장된 일정을 불러오고 있습니다.", "확인 중");
   const loadTrip = (version) => supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
-  const editsBefore = editCount;
+  const request = ++changeCount;
   let loaded = await loadTrip(state.stopsVersion);
   if (loaded.error) throw loaded.error;
-  if (cloudReady && editCount !== editsBefore) {
+  if (cloudReady && request !== changeCount) {
     scheduleRealtimeRefresh();
     return false;
   }
@@ -379,9 +381,7 @@ async function openSharedTrip(tripId, silent = false) {
   lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
   const loadedPayload = cloudPayload();
-  const editedWhileOpening = !stopsRows && editCount !== editsBefore;
-  lastCloudSnapshot = editedWhileOpening ? "" : JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
-  if (editedWhileOpening) scheduleCloudSave();
+  lastCloudSnapshot = JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
   cloudStopsVersion = loaded.data.stops_version;
   settleStopsVersion();
   fillMissingPlaces();
@@ -675,7 +675,7 @@ async function bootGoogleMaps() {
 
 async function findPlaces(query, extraFields = []) {
   const center = state.stops[0]?.location || DEFAULT_CENTER;
-  const key = `${query}@${center.lat},${center.lng}`;
+  const key = `${query}@${center.lat},${center.lng},${extraFields}`;
   if (!searchCache.has(key)) {
     const { Place } = await google.maps.importLibrary("places");
     const { places } = await Place.searchByText({
@@ -789,6 +789,7 @@ async function fillHotelDistances(places) {
     travelMode: "WALKING",
     fields: ["distanceMeters", "durationMillis"],
   });
+  if (!isSamePlace(hotel, getHotelStop())) return;
   matrix.rows[0].items.forEach(({ distanceMeters, durationMillis }, index) => {
     if (distanceMeters) Object.assign(near[index].distanceInfo, { hotelMinutes: Math.max(1, Math.ceil(durationMillis / 60000)), hotelMeters: distanceMeters });
   });
@@ -796,6 +797,7 @@ async function fillHotelDistances(places) {
 
 async function refreshHotelDistances() {
   const places = state.wishlist.filter((place) => place.distanceInfo?.region === "OSAKA");
+  if (!places.length) return;
   places.forEach((place) => Object.assign(place.distanceInfo, { hotelMinutes: null, hotelMeters: null }));
   paint();
   if (await needMaps()) await fillHotelDistances(places).catch((error) => console.error(error));
@@ -810,10 +812,13 @@ async function fillMissingPlaces() {
   const keyOf = (place) => place.placeId || place.name;
   const places = state.wishlist.filter((place) => (!place.placeDetailsChecked || !place.distanceInfo) && !requested.has(keyOf(place)));
   if (!places.length) return;
-  places.forEach((place) => requested.add(keyOf(place)));
+  const keys = places.map(keyOf);
+  keys.forEach((key) => requested.add(key));
   if (!await needMaps()) return;
   await Promise.all([...places.filter((place) => !place.placeDetailsChecked).map(fillDetails), fillDistances(places.filter((place) => !place.distanceInfo))]);
-  places.filter((place) => place.placeDetailsChecked && place.distanceInfo || !state.wishlist.includes(place)).forEach((place) => requested.delete(keyOf(place)));
+  places.forEach((place, index) => {
+    if (place.placeDetailsChecked && place.distanceInfo || !state.wishlist.includes(place)) requested.delete(keys[index]);
+  });
   saveState();
   paint();
 }
@@ -843,13 +848,13 @@ async function fillDetails(savedPlace) {
     }
     savedPlace.placeDetailsChecked = true;
     if (!place) return;
+    const copies = state.days.flatMap((day) => day.stops).filter((stop) => isSamePlace(stop, savedPlace));
     const { photoUri, rating, openingHours, ...rest } = placeDetails(place);
     Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
     savedPlace.photoUri ||= photoUri;
     savedPlace.rating ||= rating;
     const { placeId, googleMapsURI, address, location, openingHoursChecked } = savedPlace;
-    state.days.flatMap((day) => day.stops).filter((stop) => stop.name === savedPlace.name)
-      .forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours, openingHoursChecked }));
+    copies.forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours, openingHoursChecked }));
   } catch (error) {
     console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
   }
@@ -893,8 +898,9 @@ async function calculateLegs() {
   const dayIndex = state.activeDay;
   const stops = [...state.days[dayIndex].stops];
   const legs = await Promise.all(stops.slice(1).map((stop, index) => computeLeg(stops[index], stop)));
-  if (calculationVersion !== legCalculationVersion) return;
+  if (calculationVersion !== legCalculationVersion) return false;
   state.days[dayIndex].legs = legs;
+  return true;
 }
 
 function legDestination(stop) {

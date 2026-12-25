@@ -155,7 +155,7 @@ function change(mutate, message = "") {
     toast("여행을 불러온 뒤에 바꿀 수 있어요");
     return false;
   }
-  const before = structuredClone(Object.fromEntries(UNDO_KEYS.map((key) => [key, state[key]])));
+  const before = message && structuredClone(Object.fromEntries(UNDO_KEYS.map((key) => [key, state[key]])));
   mutate();
   hideToast();
   refreshRoute();
@@ -431,7 +431,8 @@ function tripView() {
 }
 
 const field = (label, attributes) => `<label>${label}<input required autocomplete="off" ${attributes} /></label>`;
-const pinField = (hint) => `${field("PIN 숫자 4자리", 'name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000"')}<p class="m-hint">${hint}</p>`;
+const PIN_INPUT = 'name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000"';
+const pinField = (hint) => `${field("PIN 숫자 4자리", PIN_INPUT)}<p class="m-hint">${hint}</p>`;
 const formView = (title, name, fields, label) => `${backBar(title)}<form class="m-form" data-form="${name}">${fields}<footer class="m-foot m-bar"><button class="m-main">${label}</button></footer></form>`;
 
 const VIEWS = {
@@ -593,7 +594,7 @@ const actions = {
     };
     ask({
       title: "분류 바꾸기", note: escapeHtml(place.name), label: "저장", action,
-      fields: `<fieldset><legend>대분류</legend>${groups}</fieldset><label class="m-field">소분류<input name="kind" autocomplete="off" maxlength="12" enterkeyhint="done" placeholder="${now}" value="${escapeHtml(kindOf(place.category))}" /></label>`,
+      fields: `<fieldset><legend>대분류</legend>${groups}</fieldset><label class="m-field">소분류<input name="kind" autocomplete="off" maxlength="12" enterkeyhint="done" placeholder="비우면 대분류로 저장" value="${escapeHtml(kindOf(place.category))}" /></label>`,
     });
   },
   removePlace() {
@@ -637,7 +638,7 @@ const actions = {
     if (activeTripId) return actions.copyLink();
     ask({
       title: "공유 시작하기", note: "일행이 링크로 들어올 때 물어봐요", label: "공유", action: async (data) => { if (await shareTrip(data.get("pin"))) actions.copyLink(); },
-      fields: `<label class="m-field">PIN 숫자 4자리<input required name="pin" autocomplete="off" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" /></label>`,
+      fields: `<label class="m-field">PIN 숫자 4자리<input required autocomplete="off" ${PIN_INPUT} /></label>`,
     });
   },
   copyLink() {
@@ -729,7 +730,7 @@ root.addEventListener("pointerdown", (event) => {
   const rows = [...root.querySelectorAll(".m-stop")];
   const row = grip.closest(".m-stop");
   row.classList.add("m-drag");
-  drag = { from, to: from, row, rows, y: event.clientY, startY: event.clientY + scrollY, ...moveInsertionBounds(state.activeDay, state.activeDay, from) };
+  drag = { pointerId: event.pointerId, from, to: from, row, rows, y: event.clientY, startY: event.clientY + scrollY, ...moveInsertionBounds(state.activeDay, state.activeDay, from) };
   requestAnimationFrame(followDrag);
 });
 
@@ -755,10 +756,10 @@ function followDrag() {
   requestAnimationFrame(followDrag);
 }
 
-root.addEventListener("pointermove", (event) => { if (drag) drag.y = event.clientY; });
+root.addEventListener("pointermove", (event) => { if (drag?.pointerId === event.pointerId) drag.y = event.clientY; });
 for (const type of ["pointerup", "pointercancel"]) {
-  root.addEventListener(type, () => {
-    if (!drag) return;
+  root.addEventListener(type, (event) => {
+    if (drag?.pointerId !== event.pointerId) return;
     const { from, to } = drag;
     drag = null;
     root.classList.remove("m-dragging");

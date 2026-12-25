@@ -15,7 +15,7 @@ export const groupOf = ({ group, category }) => group || GROUP_WORDS.find(([, wo
 const OWN_FIELDS = new Set(["placeId", "name", "address", "location", "category"]);
 
 export function withoutCopies(place, saved = {}) {
-  return Object.fromEntries(Object.entries(place).filter(([key, value]) => OWN_FIELDS.has(key) || (value != null && value !== "" && JSON.stringify(value) !== JSON.stringify(saved[key]))));
+  return Object.fromEntries(Object.entries(place).filter(([key, value]) => OWN_FIELDS.has(key) || (value != null && value !== "" && (saved[key] === undefined || JSON.stringify(value) !== JSON.stringify(saved[key])))));
 }
 
 export function openHours(hours, weekday) {
