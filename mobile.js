@@ -10,7 +10,7 @@ const root = document.querySelector("#mobile");
 const toastBox = document.querySelector("#mobileToast");
 const confirmBox = document.querySelector("#mobileConfirm");
 const $ = (selector) => root.querySelector(selector);
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 6;
 const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
 const CARDS = { YES: "카드 가능", NO: "카드 불가능" };
@@ -86,9 +86,9 @@ function draw() {
 }
 
 function showSelected() {
-  for (const tabs of root.querySelectorAll(".m-tabs, .m-days")) {
+  for (const tabs of root.querySelectorAll(".m-tabs, .m-days, .m-pills")) {
     const on = tabs.querySelector(".on");
-    if (on && on.offsetLeft + on.offsetWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - 20;
+    if (on && on.offsetLeft + on.offsetWidth > tabs.clientWidth - 24) tabs.scrollLeft = on.offsetLeft - 20;
   }
 }
 
@@ -210,7 +210,7 @@ const titleBar = () => `<header class="m-head"><button class="m-title" data-act=
 const backBar = (title = "", right = "") => `<header class="m-head"><button class="m-back" data-act="back" aria-label="뒤로">${svg("뒤로")}</button><h1>${title}</h1>${right}</header>`;
 const foot = (bar = "") => `<footer class="m-foot">${bar && `<div class="m-bar">${bar}</div>`}<nav class="m-nav">${[["PLACES", "기타", "장소"], ["PLAN", "일정", "일정"]].map(([name, icon, label]) => `<button type="button" class="${tab === name ? "on" : ""}" data-act="tab" data-tab="${name}">${svg(icon)}${label}</button>`).join("")}</nav></footer>`;
 const dayButtons = (selected, act) => state.days.map((_, day) => `<button class="m-box-button ${day === selected ? "on" : ""}" data-act="${act}" data-day="${day}">${day + 1}일차</button>`).join("");
-const dayBar = (count, see = "", off = false) => `<div class="m-bar-row"><div class="m-days">${dayButtons(pickDay, "pickDay")}</div>${see}</div><button class="m-main" data-act="put" ${off ? "disabled" : ""}>${pickDay + 1}일차에 ${count ? `${count}곳 ` : ""}넣기</button>`;
+const dayBar = (count, off = false) => `<div class="m-bar-row"><div class="m-days">${dayButtons(pickDay, "pickDay")}</div></div><button class="m-main" data-act="put" ${off ? "disabled" : ""}>${pickDay + 1}일차에 ${count ? `${count}곳 ` : ""}넣기</button>`;
 
 function sortMenu(sort, sorts, withCard) {
   const item = (act, value, label, on) => `<button data-act="${act}" data-value="${value}" aria-pressed="${on}">${label}${on ? svg("체크") : ""}</button>`;
@@ -229,14 +229,15 @@ function placesView(view) {
   const matches = (place) => (filter.kind === "전체" || kindOf(place.category) === filter.kind) && (!filter.card || takesCard(place) === (filter.card === "YES"));
   const places = sortBy(inGroup.filter(matches), filter.sort);
   const pages = Array.from({ length: Math.ceil(places.length / PAGE_SIZE) }, (_, page) => places.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE));
-  const pills = kinds.length > 1
+  const label = kinds.length > 1
     ? `<div class="m-pills">${["전체", ...kinds].map((kind) => `<button class="${kind === filter.kind ? "on" : ""}" data-act="kind" data-kind="${escapeHtml(kind)}">${escapeHtml(kind)}</button>`).join("")}</div>`
-    : saved.length ? `<div class="m-info"><span>모아 둔 곳 ${places.length}곳</span>${sortMenu(filter.sort, Object.keys(SORTS), true)}</div>` : "";
+    : `<span>모아 둔 곳 ${places.length}곳</span>`;
+  const info = saved.length ? `<div class="m-info">${label}${sortMenu(filter.sort, Object.keys(SORTS), true)}</div>` : "";
   const list = places.length
     ? `<div class="m-pager">${pages.map((page, index) => `<section class="m-page">${page.map((place) => placeRow(place, index < 2)).join("")}</section>`).join("")}</div><div class="m-dots">${pages.length > 1 ? pages.map(() => "<i></i>").join("") : ""}</div>`
     : `<p class="m-empty">${saved.length ? "<b>여기에 맞는 곳이 없어요</b>" : "<b>아직 모아 둔 곳이 없어요</b>가고 싶은 곳을 검색해 추가해 보세요"}</p>`;
   return `${target ? backBar("후보 고르기") : titleBar()}<button class="m-search" data-act="search">${svg("검색")}장소를 검색해 추가</button>
-    <div class="m-tabs">${GROUPS.map((group) => `<button class="${group === filter.group ? "on" : ""}" data-act="group" data-group="${group}">${group}</button>`).join("")}</div>${pills}${list}${placesFoot()}`;
+    <div class="m-tabs">${GROUPS.map((group) => `<button class="${group === filter.group ? "on" : ""}" data-act="group" data-group="${group}">${group}</button>`).join("")}</div>${info}${list}${placesFoot()}`;
 }
 
 function placeRow(place, soon) {
@@ -253,11 +254,10 @@ const pickedView = ({ keys }) => `${backBar("고른 곳")}<div class="m-picked-l
 const candidateView = () => stack.find(({ name }) => name === "CANDIDATES");
 
 function placesFoot() {
+  if (currentView().name !== "PICKED") return foot(picks.length ? `<button class="m-main" data-act="picked">고른 ${picks.length}곳 보기</button>` : "");
   const target = candidateView();
-  const inPicked = currentView().name === "PICKED";
-  const see = picks.length && !inPicked ? `<button class="m-see" data-act="picked">고른 ${picks.length}곳 보기</button>` : "";
-  if (target) return foot(`<div class="m-bar-row"><p>${escapeHtml(target.title)}의 후보 리스트</p>${see}</div><button class="m-main" data-act="putCandidates" ${picks.length ? "" : "disabled"}>후보로 ${picks.length}곳 넣기</button>`);
-  return foot(picks.length || inPicked ? dayBar(picks.length, see, !picks.length) : "");
+  if (target) return foot(`<div class="m-bar-row"><p>${escapeHtml(target.title)}의 후보 리스트</p></div><button class="m-main" data-act="putCandidates" ${picks.length ? "" : "disabled"}>후보로 ${picks.length}곳 넣기</button>`);
+  return foot(dayBar(picks.length, !picks.length));
 }
 
 function syncPicks() {
