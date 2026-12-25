@@ -68,6 +68,10 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-copy b, .m-name button:first-child { overflow: hidden; font-weight: 600 !important; text-overflow: ellipsis; white-space: nowrap; }
 .m-copy small { display: flex; align-items: center; color: var(--gray); font-size: 14px; line-height: 20px; white-space: nowrap; }
 .m-copy small i { margin-left: 8px; font-style: normal; }
+.m-copy > button { min-width: 0; }
+.m-copy > button b { display: block; }
+#mobile .m-kind { display: flex; align-items: center; gap: 4px; margin: -2px 0 -14px; padding: 2px 10px 14px 0; color: var(--blue-ink); font-size: 14px; line-height: 20px; }
+#mobile .m-kind .m-next { width: 7px; height: 18px; stroke: var(--blue-ink); }
 .m-star { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 20px; }
 #mobile .m-star svg { width: 14px; height: 14px; fill: #f5b301; stroke: none; }
 #mobile .m-tabelog svg { fill: #f0609a; }
@@ -130,8 +134,6 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-hero .m-photo { width: 100%; height: 260px; border-radius: 16px; }
 #mobile h2 { display: -webkit-box; margin: 24px 0 6px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .m-meta { display: flex; align-items: center; gap: 4px; color: var(--gray); font-size: 14px; line-height: 20px; }
-#mobile .m-meta button { display: flex; align-items: center; gap: 4px; margin: -12px 0; padding: 12px 8px 12px 0; }
-#mobile .m-meta .m-next { height: 18px; }
 #mobile .m-fact { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 10px; }
 #mobile button.m-fact { width: 100%; margin: -10px 0; padding: 10px 0; }
 .m-fact b { font-weight: 600; }
@@ -139,7 +141,8 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 .m-tags { display: flex; gap: 8px; margin-top: 20px; }
 .m-tags span { padding: 6px 12px; border-radius: 8px; background: var(--soft); font-size: 14px; line-height: 20px; }
 
-#mobile .m-result { height: 64px; }
+.m-result { height: 48px; }
+.m-result .m-copy { margin-left: 0; }
 #mobile .m-add { flex: none; height: 36px; margin-left: 10px; padding: 0 14px; border-radius: 18px; color: var(--blue-ink); background: var(--soft); font-weight: 600; }
 .m-added { flex: none; margin-left: 10px; color: var(--gray); }
 #mobile .m-hint { padding-top: 14px; color: var(--gray); font-size: 14px; line-height: 20px; }
@@ -175,6 +178,16 @@ body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Prete
 #mobileConfirm::backdrop { background: rgba(30, 33, 38, .5); }
 #mobileConfirm strong { display: block; font-weight: 600; }
 #mobileConfirm p { margin-top: 4px; color: var(--gray); font-size: 14px; line-height: 20px; }
+#mobileConfirm fieldset { display: flex; gap: 6px; margin: 20px 0 0; padding: 0; border: 0; }
+#mobileConfirm legend, .m-field { padding: 0; font-size: 14px; font-weight: 600; line-height: 20px; text-align: left; }
+#mobileConfirm legend { margin-bottom: 8px; }
+#mobileConfirm fieldset label { position: relative; flex: 1; padding: 8px 0; border: 1px solid var(--edge); border-radius: 10px; line-height: 22px; }
+#mobileConfirm fieldset label:has(:checked) { border-color: var(--blue-ink); color: var(--blue-ink); background: var(--blue-soft); font-weight: 600; }
+#mobileConfirm fieldset label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
+#mobileConfirm fieldset input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.m-field { display: block; margin-top: 16px; }
+.m-field input:focus-visible { outline: 2px solid var(--blue-ink); }
+.m-field input { display: block; width: 100%; height: 46px; margin-top: 8px; padding: 0 14px; border: 0; border-radius: 12px; color: var(--ink); background: var(--soft); font: inherit; font-size: 16px; font-weight: 400; }
 #mobileConfirm div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 20px; }
 
 @media (min-width: 800.02px) { #mobile, #mobileToast { display: none; } }

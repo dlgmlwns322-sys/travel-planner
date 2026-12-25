@@ -10,7 +10,13 @@ export const GROUPS = ["전체", "맛집", "카페", "관광", "쇼핑", "기타
 
 export const kindOf = (category) => !category || category === "미분류" ? "기타" : category;
 
-export const groupOf = (category) => GROUP_WORDS.find(([, words]) => words.test(category || ""))?.[0] || "맛집";
+export const groupOf = ({ group, category }) => group || GROUP_WORDS.find(([, words]) => words.test(category || ""))?.[0] || "맛집";
+
+const OWN_FIELDS = new Set(["placeId", "name", "address", "location", "category"]);
+
+export function withoutCopies(place, saved = {}) {
+  return Object.fromEntries(Object.entries(place).filter(([key, value]) => OWN_FIELDS.has(key) || (value != null && value !== "" && JSON.stringify(value) !== JSON.stringify(saved[key]))));
+}
 
 export function openHours(hours, weekday) {
   const periods = (hours?.periods || []).filter((period) => period.open);

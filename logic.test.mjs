@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { groupOf, kindOf, openHours, josa, removeDay } from "./logic.js";
+import { groupOf, kindOf, openHours, josa, removeDay, withoutCopies } from "./logic.js";
 
-assert.deepEqual(["라멘", "카페", "온천", "상점가", "미분류", "", undefined, "숙소", "구로몬 시장"].map(groupOf), ["맛집", "카페", "관광", "쇼핑", "기타", "기타", "기타", "기타", "쇼핑"]);
+const saved = { category: "우동", photoUri: "a", rating: 4, openingHours: { periods: [1] }, isReservable: true };
+assert.deepEqual(withoutCopies({ ...saved, openingHours: { periods: [1] }, note: "", customEnd: null, dayIndex: 0, isReservable: false }, saved), { category: "우동", dayIndex: 0, isReservable: false });
+assert.deepEqual(withoutCopies({ category: "", photoUri: "a", rating: null }), { category: "", photoUri: "a" });
+assert.equal(groupOf({ category: "우동", group: "쇼핑" }), "쇼핑");
+assert.deepEqual(["라멘", "카페", "온천", "상점가", "미분류", "", undefined, "숙소", "구로몬 시장"].map((category) => groupOf({ category })), ["맛집", "카페", "관광", "쇼핑", "기타", "기타", "기타", "기타", "쇼핑"]);
 assert.equal(kindOf("미분류"), "기타");
 
 const period = (day, from, to) => ({ open: { day, hour: from, minute: 0 }, close: to === undefined ? null : { day, hour: to, minute: 30 } });

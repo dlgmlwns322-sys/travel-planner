@@ -1,3 +1,5 @@
+import { withoutCopies } from "./logic.js";
+
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
 const narrow = matchMedia("(max-width: 800px)");
@@ -12,16 +14,19 @@ const state = loadState();
 attachActiveDayAccessors(state);
 const legCache = new Map(state.days.flatMap((day) => day.legs).filter((leg) => leg?.key).map((leg) => [leg.key, leg]));
 let mapsReady = false;
-let mapsLoading = false;
+let mapsFailed = false;
+let mapsBoot = null;
 let cloudSaveFailed = false;
-let cachedStopsRows = null;
-let cachedStopsKey = null;
+let cloudStopsVersion = null;
 let legCalculationVersion = 0;
+let localSaveTimer = 0;
+let photoSaveTimer = 0;
 let cloudSaveTimer;
 let realtimeRefreshTimer;
 let realtimeChannel;
 let realtimeVersionTimer;
 let cloudSavePending = false;
+let editCount = 0;
 let cloudSaveInFlight = false;
 let realtimeLive = false;
 let lastKnownCloudUpdate = "";
@@ -40,15 +45,17 @@ const clientInstanceId = crypto.randomUUID();
 
 const uiReady = startUi();
 narrow.addEventListener("change", startUi);
+window.addEventListener("pagehide", writeLocalState);
 const tripReady = bootSupabase();
-uiReady.then(bootGoogleMaps);
+tripReady.then(() => activeTripId || fillMissingPlaces());
 
 async function startUi() {
   const small = narrow.matches;
   const loaded = await (small ? import("./mobile.js") : import("./pc.js"));
   if (small !== narrow.matches) return startUi();
   ui = loaded;
-  paintRoute();
+  if (ui.initMap) needMaps().then(paintRoute);
+  showRoute();
 }
 
 function paint() {
@@ -74,10 +81,10 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(storageKey()));
     if (saved?.days) {
       const days = normalizeDays(saved.days);
-      return { tripName: saved.tripName || "오사카 여행", activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized) };
+      return { tripName: saved.tripName || "오사카 여행", activeDay: Math.min(days.length - 1, Math.max(0, saved.activeDay || 0)), days, wishlist: normalizeWishlist(saved.wishlist), expenses: Array.isArray(saved.expenses) ? saved.expenses : [], participants: normalizeParticipants(saved.participants), selectedHotel: normalizeSelectedHotel(saved.selectedHotel), exchangeRate: saved.exchangeRate || null, budgets: normalizeBudgets(saved.budgets, days.length), mapHiddenKeys: Array.isArray(saved.mapHiddenKeys) ? saved.mapHiddenKeys : [], mapVisibilityInitialized: Boolean(saved.mapVisibilityInitialized), stopsVersion: saved.stopsVersion ?? null };
     }
   } catch {}
-  return { tripName: "오사카 여행", activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false };
+  return { tripName: "오사카 여행", activeDay: 0, days: normalizeDays([]), wishlist: [], expenses: [], participants: [], selectedHotel: null, exchangeRate: null, budgets: normalizeBudgets(), mapHiddenKeys: [], mapVisibilityInitialized: false, stopsVersion: null };
 }
 
 function normalizeSelectedHotel(value) {
@@ -126,11 +133,20 @@ function attachActiveDayAccessors(target) {
 }
 
 function saveState() {
+  editCount += 1;
+  state.stopsVersion = null;
   saveLocalState();
   scheduleCloudSave();
 }
 
 function saveLocalState() {
+  localSaveTimer ||= setTimeout(writeLocalState, 300);
+}
+
+function writeLocalState() {
+  if (!localSaveTimer) return;
+  clearTimeout(localSaveTimer);
+  localSaveTimer = 0;
   localStorage.setItem(storageKey(), JSON.stringify(state));
 }
 
@@ -139,7 +155,7 @@ function sharedStateSignature() {
     stop.placeId || null, stop.name || "",
     Number(stop.stayMinutes) || 0, Boolean(stop.isHotel), Boolean(stop.isHotelReturn), Boolean(stop.isFixed), stop.fixedRole || null, stop.fixedTime || null,
     Boolean(stop.isCustom), stop.customStart || null, stop.customEnd || null, stop.startPlaceName || null, stop.endPlaceName || null,
-    stop.note || "", stop.category || "", Boolean(stop.isFavorite), Number(stop.manualTravelMinutes) || 0,
+    stop.note || "", [stop.category, stop.group].filter(Boolean).join(), Boolean(stop.isFavorite), Number(stop.manualTravelMinutes) || 0,
     (stop.alternatives || []).map((place) => [place.placeId || null, place.name || "", place.address || "", place.category || ""]),
   ];
   return JSON.stringify({
@@ -168,17 +184,20 @@ async function refreshRoute() {
 }
 
 async function showRoute() {
-  legCalculationVersion += 1;
+  const version = ++legCalculationVersion;
   state.legs = readyLegs(state.stops);
   paintRoute();
-  if (!mapsReady || !state.legs.some((leg) => leg?.isLoading)) return;
-  await calculateLegs();
+  if (!state.legs.some((leg) => leg?.isLoading)) return;
+  await needMaps();
+  if (version !== legCalculationVersion) return;
+  if (mapsReady) await calculateLegs();
+  else state.legs = readyLegs(state.stops);
   saveLocalState();
   paintRoute();
 }
 
 function readyLegs(stops) {
-  return stops.slice(1).map((stop, index) => legCache.get(routeLegKey(stops[index], legDestination(stop))) || (mapsReady || mapsLoading ? { isLoading: true } : null));
+  return stops.slice(1).map((stop, index) => legCache.get(routeLegKey(stops[index], legDestination(stop))) || (mapsFailed ? null : { isLoading: true }));
 }
 
 async function bootSupabase() {
@@ -277,11 +296,14 @@ async function createTrip(name, pin) {
 
 async function openSharedTrip(tripId, silent = false) {
   if (!silent) setCloudUi("공유 여행 확인 중", "저장된 일정을 불러오고 있습니다.", "확인 중");
-  const cacheSnapshot = cachedStopsKey && cachedStopsKey.tripId === tripId && cachedStopsRows
-    ? { version: cachedStopsKey.version, rows: cachedStopsRows } : null;
   const loadTrip = (version) => supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
-  let loaded = await loadTrip(cacheSnapshot?.version ?? null);
+  const editsBefore = editCount;
+  let loaded = await loadTrip(state.stopsVersion);
   if (loaded.error) throw loaded.error;
+  if (cloudReady && editCount !== editsBefore) {
+    scheduleRealtimeRefresh();
+    return false;
+  }
   if (!loaded.data) {
     await uiReady;
     const pin = ui.askPin();
@@ -297,18 +319,17 @@ async function openSharedTrip(tripId, silent = false) {
     if (loaded.error) throw loaded.error;
     if (!loaded.data) throw new Error("여행을 찾을 수 없습니다.");
   }
-  const stopsRows = loaded.data.stops ?? structuredClone(cacheSnapshot.rows);
-  cachedStopsRows = structuredClone(stopsRows);
-  cachedStopsKey = { tripId, version: loaded.data.stops_version };
+  const stopsRows = loaded.data.stops;
+  const keptDays = stopsRows ? [] : state.days.map((day) => day.stops);
   const plannerData = loaded.data.planner_data || {};
   state.tripName = loaded.data.name || state.tripName;
   const dayIndexOf = (stop) => Math.max(0, Number(stop.planner_meta?.dayIndex) || 0);
-  const savedScheduleDays = stopsRows.filter((stop) => stop.planner_meta?.isWishlist !== true).map(dayIndexOf);
-  const storedDayCount = Math.max(1, Number(plannerData.dayCount) || 0, Array.isArray(plannerData.dayStartTimes) ? plannerData.dayStartTimes.length : 0, savedScheduleDays.length ? Math.max(...savedScheduleDays) + 1 : 0);
+  const lastDay = stopsRows ? Math.max(0, ...stopsRows.filter((stop) => stop.planner_meta?.isWishlist !== true).map(dayIndexOf)) : keptDays.findLastIndex((stops) => stops.length);
+  const storedDayCount = Math.max(1, Number(plannerData.dayCount) || 0, Array.isArray(plannerData.dayStartTimes) ? plannerData.dayStartTimes.length : 0, lastDay + 1);
   const defaultStart = String(loaded.data.start_time || "10:00").slice(0, 5);
-  state.days = Array.from({ length: storedDayCount }, (_, index) => ({ startTime: String(plannerData.dayStartTimes?.[index] || defaultStart).slice(0, 5), stops: [], legs: [] }));
+  state.days = Array.from({ length: storedDayCount }, (_, index) => ({ startTime: String(plannerData.dayStartTimes?.[index] || defaultStart).slice(0, 5), stops: keptDays[index] || [], legs: [] }));
   state.activeDay = Math.min(state.activeDay, state.days.length - 1);
-  state.wishlist = [];
+  if (stopsRows) state.wishlist = [];
   state.expenses = Array.isArray(plannerData.expenses) ? plannerData.expenses : [];
   state.participants = normalizeParticipants(plannerData.participants);
   state.selectedHotel = normalizeSelectedHotel(plannerData.selectedHotel);
@@ -316,7 +337,7 @@ async function openSharedTrip(tripId, silent = false) {
   state.mapHiddenKeys = Array.isArray(plannerData.mapHiddenKeys) ? plannerData.mapHiddenKeys : [];
   state.mapVisibilityInitialized = Boolean(plannerData.mapVisibilityInitialized);
   if (plannerData.exchangeRate) state.exchangeRate = plannerData.exchangeRate;
-  stopsRows.forEach((stop) => {
+  stopsRows?.forEach((stop) => {
     const place = {
       placeId: stop.place_id,
       name: stop.name,
@@ -333,16 +354,15 @@ async function openSharedTrip(tripId, silent = false) {
       state.wishlist.push(...normalizeWishlist([place]));
       return;
     }
-    const dayIndex = dayIndexOf(stop);
-    while (state.days.length <= dayIndex) state.days.push({ startTime: "10:00", stops: [], legs: [] });
-    state.days[dayIndex].stops.push(place);
+    state.days[dayIndexOf(stop)].stops.push(place);
   });
-  const wishlistByPlaceId = new Map(state.wishlist.filter((place) => place.placeId).map((place) => [place.placeId, place]));
-  const sharedPlaceFields = Object.keys(placeMeta({})).filter((field) => field !== "category");
+  const savedPlaces = wishlistById();
+  const sharedPlaceFields = Object.keys(placeMeta({})).filter((field) => field !== "category" && field !== "group");
   state.days.forEach((day) => day.stops.forEach((stop) => {
-    const savedPlace = wishlistByPlaceId.get(stop.placeId);
+    if (stop.alternatives) stop.alternatives = stop.alternatives.map((place) => ({ ...savedPlaces.get(place.placeId), ...place }));
+    const savedPlace = savedPlaces.get(stop.placeId);
     if (!savedPlace) return;
-    if (!stop.isHotel && !stop.isHotelReturn) stop.category = savedPlace.category || inferCategory(savedPlace.name);
+    if (!stop.isHotel && !stop.isHotelReturn) Object.assign(stop, { category: savedPlace.category, group: savedPlace.group });
     sharedPlaceFields.forEach((field) => {
       if (stop[field] === undefined || stop[field] === null || stop[field] === "") stop[field] = savedPlace[field];
     });
@@ -359,9 +379,12 @@ async function openSharedTrip(tripId, silent = false) {
   lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
   const loadedPayload = cloudPayload();
-  lastCloudSnapshot = JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
-  saveLocalState();
-  enrichMissingWishlistPhotos();
+  const editedWhileOpening = !stopsRows && editCount !== editsBefore;
+  lastCloudSnapshot = editedWhileOpening ? "" : JSON.stringify([state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
+  if (editedWhileOpening) scheduleCloudSave();
+  cloudStopsVersion = loaded.data.stops_version;
+  settleStopsVersion();
+  fillMissingPlaces();
   repairBrokenPhotos();
   const loadedCount = state.days.reduce((sum, day) => sum + day.stops.length, 0) + state.wishlist.length;
   setCloudUi(silent ? "실시간 동기화됨" : "공유 여행 연결됨", silent ? "일행의 변경 내용을 자동으로 반영했습니다." : `${loadedCount}개 장소를 불러왔습니다. 경로는 뒤에서 계산합니다.`, "공유 링크 복사");
@@ -369,6 +392,17 @@ async function openSharedTrip(tripId, silent = false) {
     console.error("Route calculation failed after loading the trip", error);
     setMapStatus("장소 복원 완료 · 일부 경로 계산 실패");
   });
+  return true;
+}
+
+function wishlistById() {
+  return new Map(state.wishlist.filter((place) => place.placeId).map((place) => [place.placeId, place]));
+}
+
+function settleStopsVersion() {
+  if (cloudSavePending || cloudSaveInFlight) return;
+  state.stopsVersion = cloudStopsVersion;
+  saveLocalState();
 }
 
 function scheduleCloudSave() {
@@ -390,8 +424,9 @@ async function saveToCloud() {
   }
   const { rows, plannerData } = cloudPayload();
   const snapshot = JSON.stringify([state.startTime, rows, plannerData]);
-  if (snapshot === lastCloudSnapshot) return;
+  if (snapshot === lastCloudSnapshot) return settleStopsVersion();
   cloudSaveInFlight = true;
+  cloudStopsVersion = null;
   setCloudUi("저장 중…", "일정을 클라우드에 반영하고 있습니다.", "공유 링크 복사");
   const updatedAt = new Date().toISOString();
   lastKnownCloudUpdate = updatedAt;
@@ -409,6 +444,7 @@ async function saveToCloud() {
   lastCloudSnapshot = snapshot;
   cloudSaveInFlight = false;
   cloudSaveFailed = false;
+  settleStopsVersion();
   setCloudUi("공유 저장됨", "변경 내용이 일행 화면에 실시간 반영됩니다.", "공유 링크 복사");
 }
 
@@ -416,6 +452,7 @@ function cloudPayload() {
   if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
   const allStops = state.days.flatMap((day, dayIndex) => day.stops.map((stop, index) => ({ stop, index, dayIndex })));
   allStops.push(...state.wishlist.map((stop, index) => ({ stop, index: 1000000 + index, dayIndex: 0, isWishlist: true })));
+  const savedPlaces = wishlistById();
   const rows = allStops.map(({ stop, index, dayIndex, isWishlist }) => ({
     trip_id: activeTripId,
     place_id: stop.placeId || null,
@@ -430,21 +467,21 @@ function cloudPayload() {
     fixed_role: isWishlist ? null : stop.fixedRole || null,
     fixed_time: isWishlist ? null : stop.fixedTime || null,
     planner_meta: isWishlist
-      ? { ...placeMeta(stop), isWishlist: true, category: stop.category || "미분류", isFavorite: Boolean(stop.isFavorite) }
-      : {
+      ? { ...withoutCopies(placeMeta(stop)), isWishlist: true, category: stop.category || "미분류", isFavorite: Boolean(stop.isFavorite) }
+      : withoutCopies({
         ...placeMeta(stop),
         dayIndex,
-        isCustom: Boolean(stop.isCustom),
-        isHotelReturn: Boolean(stop.isHotelReturn),
-        customStart: stop.customStart || null,
-        customEnd: stop.customEnd || null,
-        startPlaceName: stop.startPlaceName || null,
-        startLocation: stop.startLocation || null,
-        endPlaceName: stop.endPlaceName || null,
-        note: stop.note || "",
-        manualTravelMinutes: Math.max(0, Number(stop.manualTravelMinutes) || 0),
-        alternatives: Array.isArray(stop.alternatives) ? stop.alternatives : [],
-      },
+        isCustom: stop.isCustom || null,
+        isHotelReturn: stop.isHotelReturn || null,
+        customStart: stop.customStart,
+        customEnd: stop.customEnd,
+        startPlaceName: stop.startPlaceName,
+        startLocation: stop.startLocation,
+        endPlaceName: stop.endPlaceName,
+        note: stop.note,
+        manualTravelMinutes: Number(stop.manualTravelMinutes) || null,
+        alternatives: stop.alternatives?.length ? stop.alternatives.map((place) => withoutCopies(place, savedPlaces.get(place.placeId))) : null,
+      }, savedPlaces.has(stop.placeId) ? placeMeta(savedPlaces.get(stop.placeId)) : {}),
   }));
   const plannerData = {
     expenses: state.expenses,
@@ -464,6 +501,7 @@ function placeMeta(stop) {
   const flag = (value) => typeof value === "boolean" ? value : null;
   return {
     category: stop.category || "",
+    group: stop.group,
     googleMapsURI: stop.googleMapsURI || "",
     photoUri: stop.photoUri || "",
     rating: Number(stop.rating) || null,
@@ -473,10 +511,15 @@ function placeMeta(stop) {
     acceptsCreditCards: flag(stop.acceptsCreditCards),
     acceptsCashOnly: flag(stop.acceptsCashOnly),
     openingHours: stop.openingHours || null,
-    openingHoursChecked: Boolean(stop.openingHoursChecked),
-    placeDetailsChecked: Boolean(stop.placeDetailsChecked),
+    openingHoursChecked: stop.openingHoursChecked || null,
+    placeDetailsChecked: stop.placeDetailsChecked || null,
     distanceInfo: stop.distanceInfo || null,
   };
+}
+
+function setCategory(place, category, group) {
+  const copies = state.days.flatMap((day) => day.stops).filter((stop) => !stop.isHotel && !stop.isHotelReturn && isSamePlace(stop, place));
+  [place, ...copies].forEach((item) => Object.assign(item, { category, group }));
 }
 
 function failCloudSave(error) {
@@ -496,7 +539,11 @@ function subscribeToTripChanges() {
       table: "namba_trips",
       filter: `id=eq.${activeTripId}`,
     }, (payload) => {
-      if (payload.new?.planner_data?.writerId === clientInstanceId) return;
+      if (payload.new?.planner_data?.writerId === clientInstanceId) {
+        if (Date.parse(payload.new.updated_at) !== Date.parse(lastKnownCloudUpdate)) return;
+        cloudStopsVersion = payload.new.stops_version ?? null;
+        return settleStopsVersion();
+      }
       const remoteSignature = payload.new?.planner_data?.contentSignature || "";
       if (remoteSignature && remoteSignature === lastKnownContentSignature) {
         lastKnownCloudUpdate = payload.new?.updated_at || lastKnownCloudUpdate;
@@ -549,6 +596,7 @@ function hashText(text) {
 let refreshWhenVisible = false;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    writeLocalState();
     if (!cloudSavePending || cloudSaveInFlight) return;
     clearTimeout(cloudSaveTimer);
     cloudSavePending = false;
@@ -576,8 +624,7 @@ function scheduleRealtimeRefresh() {
     }
     try {
       const beforeSignature = sharedStateSignature();
-      await openSharedTrip(activeTripId, true);
-      if (sharedStateSignature() !== beforeSignature) ui?.showSyncToast();
+      if (await openSharedTrip(activeTripId, true) && sharedStateSignature() !== beforeSignature) ui?.showSyncToast();
     } catch (error) {
       console.error("Realtime refresh failed", error);
       setCloudUi("실시간 동기화 지연", "연결이 복구되면 최신 내용을 다시 불러옵니다.", "공유 링크 복사");
@@ -596,33 +643,34 @@ function setMapStatus(text) {
   document.querySelector("#mapStatus").textContent = text;
 }
 
+async function needMaps() {
+  await (mapsBoot ||= bootGoogleMaps());
+  return mapsReady;
+}
+
 async function bootGoogleMaps() {
   const apiKey = window.NAMBA_PLANNER_CONFIG?.googleMapsApiKey;
   if (!apiKey || apiKey === "YOUR_API_KEY_HERE") {
+    mapsFailed = true;
     document.querySelector("#setupNotice").classList.remove("hidden");
     setMapStatus("API 키 연결 필요");
     return;
   }
   window.gm_authFailure = () => {
     mapsReady = false;
+    mapsFailed = true;
     setMapStatus("API 키 확인 필요");
     showRoute();
   };
-  mapsLoading = true;
   try {
     await loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&libraries=places`);
-    await ui.initMap?.();
-    mapsReady = true;
+    await ui?.initMap?.();
+    mapsReady = !mapsFailed;
   } catch (error) {
+    mapsFailed = true;
     console.error(error);
     setMapStatus("Google 지도 로드 실패");
   }
-  mapsLoading = false;
-  repairBrokenPhotos();
-  await showRoute();
-  if (!mapsReady) return;
-  enrichMissingWishlistPhotos();
-  enrichMissingWishlistInfo();
 }
 
 async function findPlaces(query, extraFields = []) {
@@ -719,88 +767,92 @@ async function buildDistanceInfo(place) {
   }
   const stations = [...await stationCache.get(cell)].sort((a, b) => straightDistance(a.location, place.location) - straightDistance(b.location, place.location));
   const station = stations[0];
-  const [stationRoute, hotelInfo] = await Promise.all([
-    station ? computeRoute(station, place) : null,
-    hotelDistance(place),
-  ]);
+  const stationRoute = station ? await computeRoute(station, place) : null;
   return {
     region,
     stationName: station?.name || "가까운 역",
     stationMinutes: stationRoute ? Math.max(1, Math.ceil(stationRoute.seconds / 60)) : null,
     stationMeters: stationRoute?.meters || null,
-    ...hotelInfo,
+    hotelMinutes: null,
+    hotelMeters: null,
   };
 }
 
-async function hotelDistance(place) {
+async function fillHotelDistances(places) {
   const hotel = getHotelStop();
-  const route = hotel ? await computeRoute(hotel, place) : null;
-  return { hotelMinutes: route ? Math.max(1, Math.ceil(route.seconds / 60)) : null, hotelMeters: route?.meters || null };
+  const near = places.filter((place) => place.distanceInfo?.region === "OSAKA");
+  if (!hotel || !near.length) return;
+  const { RouteMatrix } = await google.maps.importLibrary("routes");
+  const { matrix } = await RouteMatrix.computeRouteMatrix({
+    origins: [hotel.location],
+    destinations: near.map((place) => place.location),
+    travelMode: "WALKING",
+    fields: ["distanceMeters", "durationMillis"],
+  });
+  matrix.rows[0].items.forEach(({ distanceMeters, durationMillis }, index) => {
+    if (distanceMeters) Object.assign(near[index].distanceInfo, { hotelMinutes: Math.max(1, Math.ceil(durationMillis / 60000)), hotelMeters: distanceMeters });
+  });
 }
 
 async function refreshHotelDistances() {
   const places = state.wishlist.filter((place) => place.distanceInfo?.region === "OSAKA");
-  places.forEach((place) => { place.distanceInfo = mapsReady ? { ...place.distanceInfo, hotelMinutes: null, hotelMeters: null } : null; });
+  places.forEach((place) => Object.assign(place.distanceInfo, { hotelMinutes: null, hotelMeters: null }));
   paint();
-  if (mapsReady) for (const place of places) Object.assign(place.distanceInfo, await hotelDistance(place).catch(() => null));
-  saveState();
-  paint();
-  if (mapsReady) enrichMissingWishlistInfo();
-}
-
-async function enrichMissingWishlistInfo() {
-  const missing = state.wishlist.filter((place) => !place.distanceInfo);
-  if (!missing.length) return;
-  await Promise.all(missing.map(async (place) => { place.distanceInfo = await buildDistanceInfo(place).catch(() => null); }));
+  if (await needMaps()) await fillHotelDistances(places).catch((error) => console.error(error));
+  else places.forEach((place) => { place.distanceInfo = null; });
   saveState();
   paint();
 }
 
-const detailsRequested = new Set();
+const requested = new Set();
 
-async function enrichMissingWishlistPhotos() {
-  if (!mapsReady) return;
-  const missing = state.wishlist.filter((place) => !place.placeDetailsChecked && !detailsRequested.has(place.placeId || place.name));
-  if (!missing.length) return;
-  missing.forEach((place) => { place.placeDetailsChecked = true; detailsRequested.add(place.placeId || place.name); });
-  const { Place } = await google.maps.importLibrary("places");
-  for (const savedPlace of missing) {
-    try {
-      let place;
-      if (savedPlace.placeId) {
-        place = new Place({ id: savedPlace.placeId });
-        await place.fetchFields({ fields: DETAIL_FIELDS });
-      } else {
-        const result = await Place.searchByText({
-          textQuery: [savedPlace.name, savedPlace.address].filter(Boolean).join(" "),
-          fields: ["id", "displayName", ...DETAIL_FIELDS],
-          locationBias: savedPlace.location ? { center: savedPlace.location, radius: 500 } : undefined,
-          language: "ko",
-          region: "JP",
-          maxResultCount: 1,
-        });
-        place = result.places?.[0];
-      }
-      if (!place) continue;
-      const { photoUri, rating, openingHours, ...rest } = placeDetails(place);
-      Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
-      if (!savedPlace.photoUri) savedPlace.photoUri = photoUri;
-      if (!savedPlace.rating) savedPlace.rating = rating;
-      state.days.flatMap((day) => day.stops).filter((stop) => stop.name === savedPlace.name).forEach((stop) => {
-        stop.placeId = savedPlace.placeId;
-        stop.googleMapsURI = savedPlace.googleMapsURI;
-        stop.address = savedPlace.address;
-        stop.location = { ...savedPlace.location };
-        stop.openingHours = savedPlace.openingHours;
-        stop.openingHoursChecked = savedPlace.openingHoursChecked;
+async function fillMissingPlaces() {
+  const keyOf = (place) => place.placeId || place.name;
+  const places = state.wishlist.filter((place) => (!place.placeDetailsChecked || !place.distanceInfo) && !requested.has(keyOf(place)));
+  if (!places.length) return;
+  places.forEach((place) => requested.add(keyOf(place)));
+  if (!await needMaps()) return;
+  await Promise.all([...places.filter((place) => !place.placeDetailsChecked).map(fillDetails), fillDistances(places.filter((place) => !place.distanceInfo))]);
+  places.filter((place) => place.placeDetailsChecked && place.distanceInfo || !state.wishlist.includes(place)).forEach((place) => requested.delete(keyOf(place)));
+  saveState();
+  paint();
+}
+
+async function fillDistances(places) {
+  await Promise.all(places.map(async (place) => { place.distanceInfo = await buildDistanceInfo(place).catch(() => null); }));
+  await fillHotelDistances(places).catch((error) => console.error(error));
+}
+
+async function fillDetails(savedPlace) {
+  try {
+    const { Place } = await google.maps.importLibrary("places");
+    let place;
+    if (savedPlace.placeId) {
+      place = new Place({ id: savedPlace.placeId });
+      await place.fetchFields({ fields: DETAIL_FIELDS });
+    } else {
+      const result = await Place.searchByText({
+        textQuery: [savedPlace.name, savedPlace.address].filter(Boolean).join(" "),
+        fields: ["id", "displayName", ...DETAIL_FIELDS],
+        locationBias: savedPlace.location ? { center: savedPlace.location, radius: 500 } : undefined,
+        language: "ko",
+        region: "JP",
+        maxResultCount: 1,
       });
-    } catch (error) {
-      savedPlace.placeDetailsChecked = false;
-      console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
+      place = result.places?.[0];
     }
+    savedPlace.placeDetailsChecked = true;
+    if (!place) return;
+    const { photoUri, rating, openingHours, ...rest } = placeDetails(place);
+    Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
+    savedPlace.photoUri ||= photoUri;
+    savedPlace.rating ||= rating;
+    const { placeId, googleMapsURI, address, location, openingHoursChecked } = savedPlace;
+    state.days.flatMap((day) => day.stops).filter((stop) => stop.name === savedPlace.name)
+      .forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours, openingHoursChecked }));
+  } catch (error) {
+    console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
   }
-  saveState();
-  paint();
 }
 
 const brokenPhotoUris = new Set();
@@ -813,16 +865,19 @@ document.addEventListener("error", (event) => {
 }, true);
 
 async function repairBrokenPhotos() {
-  if (!mapsReady) return;
   const broken = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)].filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri));
+  if (!broken().length || !await needMaps()) return;
   await Promise.all([...new Set(broken().map((place) => place.placeId))].map(async (id) => {
     if (!newPhotos.has(id)) newPhotos.set(id, findPhoto(id).catch(() => null));
     const uri = await newPhotos.get(id);
     const places = broken().filter((place) => place.placeId === id);
     if (uri === null || brokenPhotoUris.has(uri) || !places.length) return;
     places.forEach((place) => { place.photoUri = uri; });
-    saveState();
-    paint();
+    photoSaveTimer ||= setTimeout(() => {
+      photoSaveTimer = 0;
+      saveState();
+      paint();
+    }, 150);
   }));
 }
 
@@ -1081,8 +1136,8 @@ function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) 
 
 export {
   state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
-  saveState, saveLocalState, saveToCloud, switchDay, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, setCloudUi, setMapStatus,
-  findPlaces, DETAIL_FIELDS, placeDetails, placeMeta, inferCategory, buildDistanceInfo, refreshHotelDistances, enrichMissingWishlistInfo, enrichMissingWishlistPhotos,
+  saveState, saveToCloud, switchDay, needMaps, setCategory, refreshRoute, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, setCloudUi, setMapStatus,
+  findPlaces, DETAIL_FIELDS, placeDetails, placeMeta, inferCategory, refreshHotelDistances, fillMissingPlaces,
   legDestination, chooseRecommendedRoute, estimateWalkingRoute, mapStopKey, moveInsertionBounds, normalizeSelectedHotel, distributeDayBudgets,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, DEFAULT_CENTER,
 };

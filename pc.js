@@ -1,10 +1,12 @@
 import {
-  state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, tripReady, saveState, saveLocalState, saveToCloud, switchDay, refreshRoute,
+  state, activeTripId, supabase, mapsReady, cloudReady, cloudSaveFailed, tripReady, saveState, saveToCloud, switchDay, refreshRoute,
   bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, createTrip, setCloudUi, setMapStatus, findPlaces, DETAIL_FIELDS, placeDetails, placeMeta,
-  inferCategory, buildDistanceInfo, refreshHotelDistances, chooseRecommendedRoute, mapStopKey, moveInsertionBounds,
+  inferCategory, setCategory, fillMissingPlaces, refreshHotelDistances, chooseRecommendedRoute, mapStopKey, moveInsertionBounds,
   normalizeSelectedHotel, distributeDayBudgets, getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
   DEFAULT_CENTER,
 } from "./app.js";
+
+document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&display=swap" }));
 
 let map2d;
 let map2dOverlays = [];
@@ -336,23 +338,18 @@ async function addSelectedPlace() {
   await refreshRoute();
 }
 
-async function saveSelectedCandidate() {
+function saveSelectedCandidate() {
   if (!selectedCandidate) return;
   if (state.wishlist.some((place) => place.placeId === selectedCandidate.placeId)) {
     alert("이미 갈 곳 리스트에 있는 장소입니다.");
     return;
   }
-  const savedPlace = { ...selectedCandidate, stayMinutes: 60, isHotel: false, isFavorite: false };
-  state.wishlist.push(savedPlace);
+  state.wishlist.push({ ...selectedCandidate, stayMinutes: 60, isHotel: false, isFavorite: false });
   els.placeDialog.close();
   els.placeSearch.value = "";
   saveState();
   render();
-  if (mapsReady) {
-    savedPlace.distanceInfo = await buildDistanceInfo(savedPlace).catch(() => null);
-    saveLocalState();
-    render();
-  }
+  fillMissingPlaces();
 }
 
 async function addWishlistToDay(wishlistIndex, dayIndex, visitOrder) {
@@ -1093,8 +1090,7 @@ function renderWishlist() {
     const place = state.wishlist[Number(button.dataset.categoryEdit)];
     const value = prompt("음식 종류를 입력하세요. (예: 라멘, 쿠시카츠)", place.category || "");
     if (!value?.trim()) return;
-    place.category = value.trim();
-    state.days.flatMap((day) => day.stops).filter((stop) => !stop.isHotel && !stop.isHotelReturn && stop.placeId === place.placeId).forEach((stop) => { stop.category = place.category; });
+    setCategory(place, value.trim());
     activeCategory = place.category;
     saveState();
     render();
