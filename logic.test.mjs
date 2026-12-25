@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, removeDay, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
@@ -61,4 +62,9 @@ removeDay(state, 1);
 assert.equal(state.days.length, 2);
 assert.deepEqual(state.wishlist, [{ name: "가", placeId: "a" }, { name: "나", placeId: "b" }]);
 assert.deepEqual([{ isCustom: true }, { isCustom: true, customStart: "12:00" }, { name: "가" }].map(isFree), [true, false, false]);
+
+const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+const { theme_color, background_color } = JSON.parse(read("manifest.json"));
+const themeMeta = read("index.html").match(/name="theme-color" content="([^"]+)"/)?.[1];
+assert.deepEqual([theme_color, background_color, themeMeta], ["#ffffff", "#ffffff", "#ffffff"], "RULE: 폰 맨 아래 시스템 줄은 기본 흰색, 브랜드 색을 넣지 않음");
 console.log("통과");
