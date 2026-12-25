@@ -15,7 +15,7 @@ const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
 const CARDS = { YES: "카드 가능", NO: "카드 불가능" };
 const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "destination", "days", "wishlist", "selectedHotel", "activeDay"];
-const AIRPORT = { placeId: null, name: "간사이국제공항", address: "", location: { lat: 34.4347, lng: 135.244 }, category: "공항", stayMinutes: 0, isFixed: true, fixedRole: "airport_arrival" };
+const AIRPORT = { placeId: null, name: "간사이국제공항", address: "", location: { lat: 34.4347, lng: 135.244 }, category: "공항", isFixed: true, fixedRole: "airport_arrival" };
 const MAX_DAYS = 30;
 const COVER_SIZE = 168;
 const MOVED = "일행이 이 장소를 옮기거나 삭제했어요";
@@ -199,7 +199,7 @@ const takesCard = (place) => place.acceptsCashOnly === true ? false : place.acce
 const savedPlace = (key) => state.wishlist.find((place) => placeKey(place) === key);
 const findStop = ({ index, key }) => [state.stops[index], ...state.stops].find((stop) => stop && placeKey(stop) === key);
 const startOf = (day) => day.stops[0]?.isFixed || day.stops[0]?.isHotel ? day.stops[0] : null;
-const hotelStop = (hotel) => ({ ...normalizeSelectedHotel(hotel), stayMinutes: 0, isHotel: true, isFixed: true, fixedRole: "hotel" });
+const hotelStop = (hotel) => ({ ...normalizeSelectedHotel(hotel), isHotel: true, isFixed: true, fixedRole: "hotel" });
 
 function photo(place, soon = false) {
   const airport = place.category === "공항" || place.fixedRole?.startsWith("airport");
@@ -350,7 +350,7 @@ function stopBox(stop, index) {
 function detailView(view) {
   const saved = savedPlace(view.key);
   const place = saved || view.place;
-  const hours = openHours(place.openingHours, new Date(Date.now() + 9 * 3600000).getUTCDay());
+  const hours = openHours(place.openingHours, new Date().getDay());
   const card = takesCard(place);
   const meters = metersTo(place);
   const tags = [typeof place.isReservable === "boolean" && (place.isReservable ? "예약 가능" : "예약 안 받음"), card !== null && (card ? CARDS.YES : CARDS.NO)].filter(Boolean);
@@ -388,7 +388,9 @@ function drawResults() {
 
 async function runSearch() {
   const query = search.query;
-  const { mode } = currentView();
+  const view = stack.findLast(({ name }) => name === "SEARCH");
+  if (!view) return;
+  const { mode } = view;
   const forTown = mode === "destination";
   const byNaver = !forTown && inKorea();
   Object.assign(search, { places: [], message: query && "찾는 중" });
@@ -408,14 +410,14 @@ async function runSearch() {
     console.error(error);
     next = { places: [], message: "찾지 못했어요. 잠시 뒤 다시 해 주세요" };
   }
-  if (query !== search.query) return;
+  if (query !== search.query || !stack.includes(view)) return;
   Object.assign(search, next);
   if (currentView().name === "SEARCH") drawResults();
 }
 
 function savePlace({ source, ...place }, message) {
   if (savedPlace(placeKey(place))) return true;
-  const added = change(() => state.wishlist.push({ ...place, stayMinutes: 60, isHotel: false, isFavorite: true }), message);
+  const added = change(() => state.wishlist.push({ ...place, isHotel: false }), message);
   if (added) fillMissingPlaces();
   return added;
 }
@@ -426,7 +428,7 @@ function chooseResult(place) {
   const { source, ...plain } = place;
   const done = mode === "hotel"
     ? savePlace({ ...plain, category: "숙소", group: undefined }) && setHotel(plain)
-    : setStart(day, { ...plain, stayMinutes: 0, isHotel: false, isFixed: true, fixedRole: null });
+    : setStart(day, { ...plain, isHotel: false, isFixed: true, fixedRole: null });
   if (done) back();
 }
 
@@ -451,7 +453,7 @@ async function chooseTown(town) {
 function setHotel(place) {
   return change(() => {
     state.selectedHotel = normalizeSelectedHotel(place);
-    state.days.forEach((day) => { day.stops = day.stops.map((stop) => stop.isHotel ? { ...hotelStop(place), stayMinutes: stop.stayMinutes } : stop); });
+    state.days.forEach((day) => { day.stops = day.stops.map((stop) => stop.isHotel ? hotelStop(place) : stop); });
   });
 }
 
@@ -468,7 +470,7 @@ function setStart(dayIndex, stop) {
 function airportStop() {
   const known = state.days.flatMap((day) => day.stops).find((stop) => stop.fixedRole === "airport_arrival");
   if (known) return known;
-  return straightDistance(AIRPORT.location, getHotelStop()?.location || tripCenter()) < 150000 ? { ...AIRPORT, fixedTime: state.startTime } : null;
+  return straightDistance(AIRPORT.location, getHotelStop()?.location || tripCenter()) < 150000 ? AIRPORT : null;
 }
 
 function hotels() {
@@ -527,7 +529,7 @@ async function askRemove() {
 }
 
 function pushDay() {
-  state.days.push({ startTime: "10:00", stops: [] });
+  state.days.push({ stops: [] });
 }
 
 function saveTrip(data) {
@@ -566,13 +568,20 @@ document.addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   if (!box || !file) return;
   const target = draft;
+  const save = box.closest("form").querySelector(".m-main");
+  target.file = file;
+  save.disabled = true;
   try {
-    target.photo = await smallPhoto(file);
-    box.querySelector(".m-photo").outerHTML = cover(target.photo);
+    const photo = await smallPhoto(file);
+    if (target.file !== file) return;
+    target.photo = photo;
+    box.querySelector(".m-photo").outerHTML = cover(photo);
     box.querySelector("b").textContent = "사진 바꾸기";
   } catch (error) {
     console.error(error);
-    box.querySelector("b").textContent = "이 사진은 쓸 수 없어요";
+    if (target.file === file) box.querySelector("b").textContent = "이 사진은 쓸 수 없어요";
+  } finally {
+    if (target.file === file) save.disabled = false;
   }
 });
 
@@ -627,7 +636,7 @@ function addStops(dayIndex, stops) {
 function putPlaces(places) {
   const keys = places.map(placeKey);
   const done = change(() => {
-    addStops(pickDay, places.map((place) => ({ ...place, stayMinutes: place.stayMinutes || 60 })));
+    addStops(pickDay, places);
     picks = picks.filter((key) => !keys.includes(key));
     closeStop();
     tab = "PLAN";
@@ -700,7 +709,7 @@ const actions = {
     const action = (data) => {
       const name = data.get("name").trim();
       const location = { ...(getHotelStop()?.location || tripCenter()) };
-      change(() => { addStops(state.activeDay, [{ isCustom: true, name, placeId: null, address: "", location, stayMinutes: 0 }]); closeStop(); }, `${josa(name, "을/를")} 추가했어요`);
+      change(() => { addStops(state.activeDay, [{ isCustom: true, name, placeId: null, address: "", location }]); closeStop(); }, `${josa(name, "을/를")} 추가했어요`);
     };
     ask({ title: "자유 일정 추가", label: "추가", action, fields: `<input class="m-text" name="name" required pattern=".*\\S.*" maxlength="30" autocomplete="off" enterkeyhint="done" placeholder="예) 자유시간" aria-label="자유 일정 이름" />` });
   },
@@ -750,11 +759,11 @@ const actions = {
     if (change(() => { stop.alternatives = [...(stop.alternatives || []), ...places]; })) back(stack.length);
   },
   swap(data) {
-    const { alternatives, stayMinutes, ...current } = state.stops[openStop];
+    const { alternatives, ...current } = state.stops[openStop];
     const order = Number(data.order);
     const next = alternatives[order];
     change(() => {
-      state.stops[openStop] = { ...next, stayMinutes, isHotel: false, isFixed: false, alternatives: alternatives.map((place, index) => index === order ? current : place) };
+      state.stops[openStop] = { ...next, isHotel: false, isFixed: false, alternatives: alternatives.map((place, index) => index === order ? current : place) };
       closeStop();
     }, `${josa(next.name, "으로/로")} 바꿨어요`);
   },
@@ -964,7 +973,7 @@ function moveStop(from, to) {
 
 root.addEventListener("pointerdown", (event) => {
   const grip = event.target.closest(".m-grip");
-  if (!grip || drag) return;
+  if (!grip || drag || event.button) return;
   event.preventDefault();
   root.classList.add("m-dragging");
   root.setPointerCapture(event.pointerId);

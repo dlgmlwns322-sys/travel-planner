@@ -3,22 +3,22 @@ import { addDays, dateText, daysBetween, groupOf, isFree, kindOf, monthOf, naver
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
-const was = ["10:00", [row("가", 0), row("나", 1), row("다", 2, { note: "처음" }), list("가", 1000000)], { dayCount: 2, expenses: [{ id: 1 }], selectedHotel: { placeId: "h1", name: "첫 숙소" } }];
-const mine = ["10:00", [row("가", 0), row("다", 1, { note: "내 메모", dayIndex: 1 }), row("내것", 2), list("가", 1000000), list("새곳", 1000001)], { dayCount: 3, expenses: [{ id: 1 }], selectedHotel: { placeId: "h2", name: "내 숙소" } }];
+const was = [[row("가", 0), row("나", 1), row("다", 2, { note: "처음" }), list("가", 1000000)], { dayCount: 2, expenses: [{ id: 1 }], selectedHotel: { placeId: "h1", name: "첫 숙소" } }];
+const mine = [[row("가", 0), row("다", 1, { note: "내 메모", dayIndex: 1 }), row("내것", 2), list("가", 1000000), list("새곳", 1000001)], { dayCount: 3, expenses: [{ id: 1 }], selectedHotel: { placeId: "h2", name: "내 숙소" } }];
 const theirs = {
   name: "여행", start_time: "10:00:00", updated_at: "u", stops_version: 7,
-  stops: [row("가", 0, { note: "일행 메모", dayIndex: 0 }), row("나", 1, { note: "지운 곳" }), row("다", 2, { dayIndex: 0, note: "처음" }, { stay_minutes: 90 }), row("일행것", 3), list("가", 1000000, { rating: 4 }), list("일행곳", 1000001)],
+  stops: [row("가", 0, { note: "일행 메모", dayIndex: 0 }), row("나", 1, { note: "지운 곳" }), row("다", 2, { dayIndex: 0, note: "처음" }, { address: "새 주소" }), row("일행것", 3), list("가", 1000000, { rating: 4 }), list("일행곳", 1000001)],
   planner_data: { writerId: "w", dayCount: 2, expenses: [{ id: 1 }, { id: 2 }], selectedHotel: { placeId: "h3", name: "일행 숙소", address: "다른 주소" } },
 };
 const merged = mergeTrip(was, mine, structuredClone(theirs));
 assert.deepEqual(merged.stops.map((stop) => [stop.name, stop.planner_meta.note, stop.planner_meta.dayIndex]), [["가", "일행 메모", 0], ["다", "내 메모", 1], ["내것", undefined, 0], ["일행것", undefined, 0], ["가", undefined, 0], ["새곳", undefined, 0], ["일행곳", undefined, 0]]);
-assert.equal(merged.stops[1].stay_minutes, 90);
+assert.equal(merged.stops[1].address, "새 주소");
 assert.equal(merged.stops[4].planner_meta.rating, 4);
 assert.deepEqual(merged.planner_data, { writerId: "w", dayCount: 3, expenses: [{ id: 1 }, { id: 2 }], selectedHotel: { placeId: "h2", name: "내 숙소" } });
-assert.deepEqual([merged.start_time, merged.name, merged.updated_at, merged.stops_version], ["10:00:00", "여행", "u", 7]);
+assert.deepEqual([merged.name, merged.updated_at, merged.stops_version], ["여행", "u", 7]);
 assert.deepEqual(mergeTrip(was, was, structuredClone(theirs)).stops, theirs.stops);
-assert.deepEqual(mergeTrip([], mine, { stops: [], planner_data: {} }).stops, mine[1]);
-assert.deepEqual(mergeTrip(was, ["10:00", [...was[1], row("가", 3)], {}], { stops: was[1], planner_data: {} }).stops.map((stop) => stop.name), ["가", "나", "다", "가", "가"]);
+assert.deepEqual(mergeTrip([], mine, { stops: [], planner_data: {} }).stops, mine[0]);
+assert.deepEqual(mergeTrip(was, [[...was[0], row("가", 3)], {}], { stops: was[0], planner_data: {} }).stops.map((stop) => stop.name), ["가", "나", "다", "가", "가"]);
 
 const saved = { category: "우동", photoUri: "a", rating: 4, openingHours: { periods: [1] }, isReservable: true };
 assert.deepEqual(withoutCopies({ ...saved, openingHours: { periods: [1] }, note: "", customEnd: null, dayIndex: 0, isReservable: false }, saved), { category: "우동", dayIndex: 0, isReservable: false });
@@ -54,11 +54,11 @@ assert.deepEqual(tripLook({ startDate: "2027-01-14", tripPhoto: "data:image/jpeg
 assert.deepEqual([{}, { startDate: "2027-13-40", tripPhoto: "https://x.test/a.jpg" }, { startDate: 5, tripPhoto: "data:image/svg+xml,x" }, { destination: "하와이" }, { destination: { name: "하와이", location: { lat: "21", lng: 3 } } }].map(tripLook), Array(5).fill({ startDate: null, tripPhoto: "", destination: null }));
 
 const state = {
-  days: [{ stops: [] }, { stops: [{ name: "호텔", isHotel: true }, { name: "가", placeId: "a", alternatives: [] }, { name: "나", placeId: "b" }, { name: "자유", isCustom: true }] }, { stops: [] }],
+  days: [{ stops: [] }, { stops: [{ name: "호텔", isHotel: true }, { name: "가", placeId: "a", alternatives: [] }, { name: "나", placeId: "b" }, { name: "나", placeId: "b" }, { name: "자유", isCustom: true }] }, { stops: [] }],
   wishlist: [{ name: "가", placeId: "a" }],
 };
 removeDay(state, 1);
 assert.equal(state.days.length, 2);
-assert.deepEqual(state.wishlist.map((place) => place.name), ["가", "나"]);
+assert.deepEqual(state.wishlist, [{ name: "가", placeId: "a" }, { name: "나", placeId: "b" }]);
 assert.deepEqual([{ isCustom: true }, { isCustom: true, customStart: "12:00" }, { name: "가" }].map(isFree), [true, false, false]);
 console.log("통과");

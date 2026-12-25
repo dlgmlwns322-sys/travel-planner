@@ -66,10 +66,9 @@ const mergeStops = mergeList(
 );
 const mergePlanner = mergeFields();
 
-export function mergeTrip([baseStart, baseStops, basePlanner], [start, stops, planner], theirs) {
+export function mergeTrip([baseStops, basePlanner], [stops, planner], theirs) {
   return {
     ...theirs,
-    start_time: keepMine(baseStart, start, theirs.start_time),
     stops: mergeStops(baseStops, stops, theirs.stops).sort((first, second) => first.sort_order - second.sort_order || 0),
     planner_data: mergePlanner(basePlanner, planner, theirs.planner_data),
   };
@@ -121,9 +120,11 @@ export const tripLook = ({ startDate, tripPhoto, destination }) => ({
 export function removeDay(state, index) {
   const [day] = state.days.splice(index, 1);
   const known = new Set(state.wishlist.map((place) => place.placeId || place.name));
-  day.stops.filter((stop) => isVisit(stop) && !known.has(stop.placeId || stop.name)).forEach(({ alternatives, ...place }) => {
-    known.add(place.placeId || place.name);
-    state.wishlist.push({ ...place, isFavorite: true });
+  day.stops.filter(isVisit).forEach(({ alternatives, ...place }) => {
+    const key = place.placeId || place.name;
+    if (known.has(key)) return;
+    known.add(key);
+    state.wishlist.push(place);
   });
 }
 

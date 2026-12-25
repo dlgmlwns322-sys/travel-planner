@@ -5,6 +5,7 @@ const SAME_AREA = 200000;
 const NAVER_AREA = 150000;
 const LEDGER_KEYS = ["expenses", "participants", "exchangeRate", "budgets"];
 const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
+const REQUIRED_START_TIME = "10:00:00";
 let ui = null;
 let activeTripId = new URLSearchParams(location.search).get("trip");
 
@@ -13,7 +14,7 @@ function storageKey() {
 }
 
 const state = loadState();
-attachActiveDayAccessors(state);
+Object.defineProperty(state, "stops", { get: () => state.days[state.activeDay].stops });
 let mapsReady = false;
 let mapsBoot = null;
 let cloudSaveFailed = false;
@@ -87,19 +88,8 @@ function ledgerOf(data) {
 
 function normalizeDays(days) {
   return Array.from({ length: Math.max(1, days.length) }, (_, index) => ({
-    startTime: days[index]?.startTime || "10:00",
     stops: Array.isArray(days[index]?.stops) ? days[index].stops : [],
   }));
-}
-
-function attachActiveDayAccessors(target) {
-  for (const key of ["startTime", "stops"]) {
-    Object.defineProperty(target, key, {
-      configurable: true,
-      get: () => target.days[target.activeDay][key],
-      set: (value) => { target.days[target.activeDay][key] = value; },
-    });
-  }
 }
 
 function saveState() {
@@ -135,14 +125,14 @@ function writeLocalState() {
 function sharedStateSignature() {
   const stopFields = (stop) => [
     stop.placeId || null, stop.name || "",
-    Number(stop.stayMinutes) || 0, Boolean(stop.isHotel), Boolean(stop.isHotelReturn), Boolean(stop.isFixed), stop.fixedRole || null, stop.fixedTime || null,
+    Boolean(stop.isHotel), Boolean(stop.isHotelReturn), Boolean(stop.isFixed), stop.fixedRole || null, stop.fixedTime || null,
     Boolean(stop.isCustom), stop.customStart || null, stop.customEnd || null, stop.startPlaceName || null, stop.endPlaceName || null,
-    stop.note || "", [stop.category, stop.group].filter(Boolean).join(), Boolean(stop.isFavorite), Number(stop.manualTravelMinutes) || 0,
+    stop.note || "", [stop.category, stop.group].filter(Boolean).join(),
     (stop.alternatives || []).map((place) => [place.placeId || null, place.name || "", place.address || "", place.category || ""]),
   ];
   return JSON.stringify({
     trip: [state.tripName, state.startDate, state.tripPhoto, state.destination],
-    days: state.days.map((day) => [day.startTime, day.stops.map(stopFields)]),
+    days: state.days.map((day) => day.stops.map(stopFields)),
     wishlist: state.wishlist.map(stopFields),
     selectedHotel: state.selectedHotel,
   });
@@ -190,7 +180,7 @@ async function bootSupabase() {
 async function shareTrip(pin) {
   const { data, error } = await supabase.rpc("namba_create_trip", {
     p_name: state.tripName,
-    p_start_time: `${state.startTime}:00`,
+    p_start_time: REQUIRED_START_TIME,
     p_invite_code: pin,
   });
   if (error) {
@@ -234,14 +224,12 @@ async function joinTrip(tripId, pin) {
 }
 
 async function createTrip(name, pin, { days = 1, ...look } = {}) {
-  const { data, error } = await supabase.rpc("namba_create_trip", { p_name: name, p_start_time: "10:00:00", p_invite_code: pin });
+  const { data, error } = await supabase.rpc("namba_create_trip", { p_name: name, p_start_time: REQUIRED_START_TIME, p_invite_code: pin });
   if (error) throw new Error(error.message || "새 여행을 만들지 못했습니다.");
   const initialized = await supabase.rpc("namba_replace_trip_state", {
     p_trip_id: data,
-    p_start_time: "10:00:00",
-    p_planner_data: {
-      selectedHotel: null, dayStartTimes: Array(days).fill("10:00"), dayCount: days, tripName: name, ...tripLook(look),
-    },
+    p_start_time: REQUIRED_START_TIME,
+    p_planner_data: { selectedHotel: null, dayCount: days, tripName: name, ...tripLook(look) },
     p_stops: [],
     p_updated_at: new Date().toISOString(),
   });
@@ -294,7 +282,7 @@ async function openSharedTrip(tripId) {
   const cloudTrip = loaded.data;
   if (unsaved) {
     const { rows, plannerData: mine } = cloudPayload();
-    loaded.data = mergeTrip(JSON.parse(unsavedBase || "[]"), [state.startTime, rows, mine], cloudTrip);
+    loaded.data = mergeTrip(JSON.parse(unsavedBase || "[]").slice(-2), [rows, mine], cloudTrip);
   }
   const stopsRows = loaded.data.stops;
   const keptDays = stopsRows ? [] : state.days.map((day) => day.stops);
@@ -303,8 +291,7 @@ async function openSharedTrip(tripId) {
   const dayIndexOf = (stop) => Math.max(0, Number(stop.planner_meta?.dayIndex) || 0);
   const lastDay = stopsRows ? Math.max(0, ...stopsRows.filter((stop) => stop.planner_meta?.isWishlist !== true).map(dayIndexOf)) : keptDays.findLastIndex((stops) => stops.length);
   const storedDayCount = Math.max(1, Number(plannerData.dayCount) || 0, Array.isArray(plannerData.dayStartTimes) ? plannerData.dayStartTimes.length : 0, lastDay + 1);
-  const defaultStart = String(loaded.data.start_time || "10:00").slice(0, 5);
-  state.days = Array.from({ length: storedDayCount }, (_, index) => ({ startTime: String(plannerData.dayStartTimes?.[index] || defaultStart).slice(0, 5), stops: keptDays[index] || [] }));
+  state.days = Array.from({ length: storedDayCount }, (_, index) => ({ stops: keptDays[index] || [] }));
   state.activeDay = Math.min(state.activeDay, state.days.length - 1);
   if (stopsRows) state.wishlist = [];
   state.ledger = ledgerOf(plannerData);
@@ -315,7 +302,6 @@ async function openSharedTrip(tripId) {
       name: stop.name,
       address: stop.address,
       location: { lat: stop.latitude, lng: stop.longitude },
-      stayMinutes: stop.stay_minutes,
       isHotel: stop.is_hotel,
       isFixed: stop.is_fixed,
       fixedRole: stop.fixed_role,
@@ -340,13 +326,11 @@ async function openSharedTrip(tripId) {
     });
   }));
   if (!state.selectedHotel) state.selectedHotel = inferSelectedHotel();
-  const airportArrival = state.days[0].stops.find((stop) => stop.fixedRole === "airport_arrival");
-  if (airportArrival?.fixedTime) state.days[0].startTime = airportArrival.fixedTime;
   cloudReady = true;
   lastKnownCloudUpdate = loaded.data.updated_at || "";
   lastKnownContentSignature = plannerData.contentSignature || contentHash();
   const loadedPayload = cloudPayload();
-  lastCloudSnapshot = JSON.stringify(unsaved ? [cloudTrip.start_time?.slice(0, 5), cloudTrip.stops, cloudTrip.planner_data] : [state.startTime, loadedPayload.rows, loadedPayload.plannerData]);
+  lastCloudSnapshot = JSON.stringify(unsaved ? [cloudTrip.stops, cloudTrip.planner_data] : [loadedPayload.rows, loadedPayload.plannerData]);
   cloudSaveFailed = false;
   cloudStopsVersion = loaded.data.stops_version;
   if (unsaved) {
@@ -390,7 +374,7 @@ async function saveToCloud() {
   }
   if (cloudSaveFailed) return openSharedTrip(activeTripId).catch(failCloudSave);
   const { rows, plannerData } = cloudPayload();
-  const snapshot = JSON.stringify([state.startTime, rows, plannerData]);
+  const snapshot = JSON.stringify([rows, plannerData]);
   if (snapshot === lastCloudSnapshot) return settleStopsVersion();
   cloudSaveInFlight = true;
   cloudStopsVersion = null;
@@ -401,7 +385,7 @@ async function saveToCloud() {
   lastKnownContentSignature = plannerData.contentSignature;
   const replaceResult = await supabase.rpc("namba_replace_trip_state", {
     p_trip_id: activeTripId,
-    p_start_time: `${state.startTime}:00`,
+    p_start_time: REQUIRED_START_TIME,
     p_planner_data: plannerData,
     p_stops: rows,
     p_updated_at: updatedAt,
@@ -425,14 +409,13 @@ function cloudPayload() {
     address: stop.address || "",
     latitude: stop.location.lat,
     longitude: stop.location.lng,
-    stay_minutes: stop.stayMinutes || 0,
     sort_order: isWishlist ? index : (dayIndex * 1000) + index,
     is_hotel: isWishlist ? false : Boolean(stop.isHotel),
     is_fixed: isWishlist ? false : Boolean(stop.isFixed),
     fixed_role: isWishlist ? null : stop.fixedRole || null,
     fixed_time: isWishlist ? null : stop.fixedTime || null,
     planner_meta: isWishlist
-      ? { ...withoutCopies(placeMeta(stop)), isWishlist: true, category: stop.category || "미분류", isFavorite: Boolean(stop.isFavorite) }
+      ? { ...withoutCopies(placeMeta(stop)), isWishlist: true, category: stop.category || "미분류" }
       : withoutCopies({
         ...placeMeta(stop),
         dayIndex,
@@ -444,7 +427,6 @@ function cloudPayload() {
         startLocation: stop.startLocation,
         endPlaceName: stop.endPlaceName,
         note: stop.note,
-        manualTravelMinutes: Number(stop.manualTravelMinutes) || null,
         alternatives: stop.alternatives?.length ? stop.alternatives.map((place) => withoutCopies(place, savedPlaces.get(place.placeId))) : null,
       }, savedPlaces.has(stop.placeId) ? placeMeta(savedPlaces.get(stop.placeId)) : {}),
   }));
@@ -455,7 +437,6 @@ function cloudPayload() {
     destination: state.destination,
     ...state.ledger,
     selectedHotel: state.selectedHotel,
-    dayStartTimes: state.days.map((day) => day.startTime),
     dayCount: state.days.length,
   };
   return { rows, plannerData };
@@ -470,12 +451,10 @@ function placeMeta(stop) {
     photoUri: stop.photoUri || "",
     rating: Number(stop.rating) || null,
     tabelogRating: Number(stop.tabelogRating) || null,
-    tabelogUrl: stop.tabelogUrl || "",
     isReservable: flag(stop.isReservable),
     acceptsCreditCards: flag(stop.acceptsCreditCards),
     acceptsCashOnly: flag(stop.acceptsCashOnly),
-    openingHours: stop.openingHours || null,
-    openingHoursChecked: stop.openingHoursChecked || null,
+    openingHours: stop.openingHours ? { periods: stop.openingHours.periods || [] } : null,
     placeDetailsChecked: stop.placeDetailsChecked || null,
   };
 }
@@ -698,7 +677,6 @@ function placeDetails(place) {
     acceptsCreditCards: bool(place.paymentOptions?.acceptsCreditCards),
     acceptsCashOnly: bool(place.paymentOptions?.acceptsCashOnly),
     openingHours: serializeOpeningHours(place.regularOpeningHours),
-    openingHoursChecked: true,
   };
 }
 
@@ -763,8 +741,8 @@ async function fillDetails(savedPlace) {
     Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
     savedPlace.photoUri ||= photoUri;
     savedPlace.rating ||= rating;
-    const { placeId, googleMapsURI, address, location, openingHoursChecked } = savedPlace;
-    copies.forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours, openingHoursChecked }));
+    const { placeId, googleMapsURI, address, location } = savedPlace;
+    copies.forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours }));
   } catch (error) {
     console.info("장소 사진 조회 실패", savedPlace.name, error?.message || "");
   }
@@ -815,7 +793,6 @@ function normalizeWishlist(items) {
   return Array.isArray(items) ? items.map((place) => ({
     ...place,
     category: place.category || inferCategory(place.name),
-    isFavorite: place.isFavorite !== false,
   })) : [];
 }
 
@@ -845,7 +822,6 @@ function isSamePlace(first, second) {
 function serializeOpeningHours(hours) {
   if (!hours) return null;
   return {
-    weekdayDescriptions: Array.isArray(hours.weekdayDescriptions) ? [...hours.weekdayDescriptions] : [],
     periods: Array.isArray(hours.periods) ? hours.periods.map((period) => ({
       open: period.open ? { day: period.open.day, hour: period.open.hour, minute: period.open.minute } : null,
       close: period.close ? { day: period.close.day, hour: period.close.hour, minute: period.close.minute } : null,
@@ -878,7 +854,7 @@ function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) 
 
 export {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
-  saveState, saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
+  saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
   inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, fillMissingPlaces,
   legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,
