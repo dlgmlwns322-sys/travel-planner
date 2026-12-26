@@ -18,10 +18,9 @@ const PAGE_SIZE = 6;
 const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
 const CARDS = { YES: "카드 가능", NO: "카드 불가능" };
-const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "destination", "days", "wishlist", "selectedHotel", "activeDay"];
+const UNDO_KEYS = ["tripName", "startDate", "tripPhoto", "tripCover", "tripCoverY", "destination", "days", "wishlist", "selectedHotel", "activeDay"];
 const AIRPORT = { placeId: null, name: "간사이국제공항", address: "", location: { lat: 34.4347, lng: 135.244 }, category: "공항", isFixed: true, fixedRole: "airport_arrival" };
 const MAX_DAYS = 30;
-const COVER_SIZE = 168;
 const MOVED = "일행이 이 장소를 옮기거나 삭제했어요";
 const ICONS = {
   맛집: "M7 3v18M4 3v5c0 1.66 1.34 3 3 3s3-1.34 3-3V3M17 21v-7M17 14c-2 0-3-2-3-5.5S15.5 3 17 3z",
@@ -60,6 +59,7 @@ let openStop = -1;
 let ordering = false;
 let memo = null;
 let drag = null;
+let slide = null;
 let pull = null;
 let pulled = false;
 let turning = null;
@@ -81,7 +81,7 @@ const isTyping = () => root.contains(document.activeElement) && document.activeE
 const currentView = () => stack.at(-1) || { name: tab };
 
 export function render() {
-  if (drag || turning || (pull && pulled) || (isTyping() && currentView().name !== "SEARCH")) drawWaiting = true;
+  if (drag || slide || turning || (pull && pulled) || (isTyping() && currentView().name !== "SEARCH")) drawWaiting = true;
   else draw();
 }
 
@@ -272,6 +272,28 @@ function sortMenu(sort, sorts, withCard) {
   return `<div class="m-sort"><button class="${menuOpen ? "up" : ""}" data-act="menu" aria-expanded="${menuOpen}">${SORTS[sort]}${DOWN}</button>${menu}</div>`;
 }
 
+function sky(spot) {
+  const uri = state.tripCover || state.tripPhoto;
+  return uri
+    ? `<button class="m-sky ${spot === undefined ? "" : "m-sky-tall"}" data-act="openCover" aria-label="여행 사진 위치 맞추기"><img src="${uri}" alt="" style="--y: ${spot ?? state.tripCoverY}" /></button>`
+    : `<div class="m-sky"></div>`;
+}
+
+function moveCover(y) {
+  const image = $(".m-sky img");
+  if (!image) return;
+  currentView().y = Math.round(Math.min(100, Math.max(0, y)) * 10) / 10;
+  image.style.setProperty("--y", currentView().y);
+  $(".m-veil").setAttribute("aria-valuenow", currentView().y);
+}
+
+const coverView = (view) => [
+  sky(view.y),
+  ...placesView(view).slice(1, -1),
+  `<div class="m-veil" tabindex="0" role="slider" aria-orientation="vertical" aria-label="사진 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${view.y}"><p>사진을 위아래로 끌어 맞춰요</p></div>`,
+  foot(`<div class="m-pair"><button class="m-line-button" data-act="back">취소</button><button class="m-main" data-act="saveCover">저장</button></div>`),
+];
+
 function placesView(view) {
   const target = view.name === "CANDIDATES" ? findStop(view) || { name: view.title } : null;
   const skip = new Set(target ? [target, ...(target.alternatives || [])].map(placeKey) : []);
@@ -290,7 +312,7 @@ function placesView(view) {
     ? [`<div class="m-pager"><div class="m-track">${listPages.map(() => `<section class="m-page"></section>`).join("")}</div></div>`, `<div class="m-dots">${listPages.length > 1 ? listPages.map(() => "<i></i>").join("") : ""}</div>`]
     : [`<p class="m-empty">${saved.length ? "<b>여기에 맞는 곳이 없어요</b>" : "<b>아직 모아 둔 곳이 없어요</b>가고 싶은 곳을 검색해 추가해 보세요"}</p>`, NONE];
   return [
-    target ? backBar("후보 고르기") : titleBar(),
+    ...target ? [backBar("후보 고르기")] : [sky(), `<header class="m-head"><h1>${escapeHtml(state.tripName)}</h1></header>`],
     `<button class="m-search" data-act="search">${svg("검색")}장소를 검색해 추가</button>`,
     `<div class="m-tabs">${GROUPS.map((group) => `<button class="${group === filter.group ? "on" : ""}" data-act="group" data-group="${group}">${group}</button>`).join("")}</div>`,
     info, ...list, placesFoot(),
@@ -577,7 +599,7 @@ function tripView() {
 
 const cover = (uri) => `<span class="m-photo">${uri ? `<img src="${uri}" alt="" />` : svg("여행")}</span>`;
 const tripWhen = (start, days) => start ? `${dateText(start, days)}, ${days === 1 ? "하루" : `${days}일간`}` : "날짜 미정";
-const coverField = () => `<label class="m-cover">${cover(draft.photo)}<b>${draft.photo ? "사진 바꾸기" : "사진 추가"}</b><input type="file" accept="image/*" /></label>`;
+const coverField = () => `<div class="m-cover-field"><label class="m-cover">${cover(draft.photo)}<b>${draft.photo ? "사진 바꾸기" : "사진 추가"}</b><input type="file" accept="image/*" /></label>${draft.photo ? `<button type="button" class="m-cover-off">사진 삭제</button>` : ""}</div>`;
 const pickButton = (act, value, empty) => `<button type="button" class="m-date ${value ? "" : "m-gray"}" data-act="${act}">${value || empty}</button>`;
 const dateButton = () => pickButton("dates", draft.start && tripWhen(draft.start, draft.days), "날짜 고르기");
 const townButton = () => pickButton("destination", escapeHtml(draft.destination?.name), "어디로 가세요?");
@@ -620,12 +642,12 @@ function pushDay() {
 
 function saveTrip(data) {
   draft.name = data.get("name").trim();
-  const { name, photo, start, days, picked, destination } = draft;
+  const { name, photo, tripCover, tripCoverY, start, days, picked, destination } = draft;
   const count = state.days.length;
   const gone = picked ? state.days.slice(days).flatMap((day) => day.stops) : [];
   const places = gone.filter(isVisit).length;
   const action = () => change(() => {
-    Object.assign(state, { tripName: name, tripPhoto: photo, destination });
+    Object.assign(state, { tripName: name, tripPhoto: photo, tripCover, tripCoverY, destination });
     closeStop();
     if (!picked) return;
     state.startDate = start;
@@ -637,20 +659,19 @@ function saveTrip(data) {
   ask({ title: `${days + 1}일차${count - days > 1 ? `부터 ${count}일차까지` : "를"} 삭제할까요?`, note: places ? `장소 ${places}곳은 모아 둔 곳에 남아요` : "", label: "삭제", danger: true, action, cancel: openEdit });
 }
 
-async function smallPhoto(file) {
-  const image = await createImageBitmap(file);
+function squarePhoto(image, size, quality) {
   const edge = Math.min(image.width, image.height);
-  const canvas = Object.assign(document.createElement("canvas"), { width: COVER_SIZE, height: COVER_SIZE });
+  const canvas = Object.assign(document.createElement("canvas"), { width: size, height: size });
   const paper = canvas.getContext("2d");
   paper.imageSmoothingQuality = "high";
   paper.fillStyle = "#fff";
-  paper.fillRect(0, 0, COVER_SIZE, COVER_SIZE);
-  paper.drawImage(image, (image.width - edge) / 2, (image.height - edge) / 2, edge, edge, 0, 0, COVER_SIZE, COVER_SIZE);
-  return canvas.toDataURL("image/jpeg", .75);
+  paper.fillRect(0, 0, size, size);
+  paper.drawImage(image, (image.width - edge) / 2, (image.height - edge) / 2, edge, edge, 0, 0, size, size);
+  return canvas.toDataURL("image/jpeg", quality);
 }
 
 document.addEventListener("change", async (event) => {
-  const box = event.target.closest(".m-cover");
+  const box = event.target.closest(".m-cover-field");
   const file = event.target.files?.[0];
   if (!box || !file) return;
   const target = draft;
@@ -658,17 +679,26 @@ document.addEventListener("change", async (event) => {
   target.file = file;
   save.disabled = true;
   try {
-    const photo = await smallPhoto(file);
+    const image = await createImageBitmap(file);
     if (target.file !== file) return;
-    target.photo = photo;
-    box.querySelector(".m-photo").outerHTML = cover(photo);
-    box.querySelector("b").textContent = "사진 바꾸기";
+    Object.assign(target, { photo: squarePhoto(image, 168, .75), tripCover: squarePhoto(image, 640, .6), tripCoverY: 50 });
+    box.outerHTML = coverField();
   } catch (error) {
     console.error(error);
     if (target.file === file) box.querySelector("b").textContent = "이 사진은 쓸 수 없어요";
   } finally {
     if (target.file === file) save.disabled = false;
   }
+});
+
+document.addEventListener("click", (event) => {
+  const box = event.target.closest(".m-cover-off")?.closest(".m-cover-field");
+  if (!box) return;
+  Object.assign(draft, { file: null, photo: "", tripCover: "", tripCoverY: 50 });
+  const form = box.closest("form");
+  form.querySelector(".m-main").disabled = false;
+  box.outerHTML = coverField();
+  form.querySelector("[type=file]").focus();
 });
 
 function datesView({ first, start, end }) {
@@ -694,6 +724,7 @@ const formView = (title, name, fields, label) => `${backBar(title)}<form class="
 const VIEWS = {
   PLACES: placesView,
   CANDIDATES: placesView,
+  COVER: coverView,
   PICKED: pickedView,
   PLAN: planView,
   DETAIL: detailView,
@@ -771,6 +802,14 @@ const actions = {
   put() { putPlaces(currentView().name === "DETAIL" ? [savedPlace(currentView().key) || currentView().place] : picks.map(savedPlace)); },
   detail(data) { if (!picks.length) pickDay = state.activeDay; open("DETAIL", { key: data.key, place: savedPlace(data.key) }); },
   search: () => openSearch(),
+  openCover() {
+    open("COVER", { y: state.tripCoverY });
+    $(".m-pager")?.scrollTo(currentView().page, 0);
+  },
+  saveCover() {
+    const { y } = currentView();
+    if (change(() => { state.tripCoverY = y; }, "사진 위치를 바꿨어요")) back();
+  },
   day(data) { ordering = false; closeStop(); switchDay(Number(data.day)); },
   addDay() {
     const day = state.days.length + 1;
@@ -896,7 +935,7 @@ const actions = {
   },
   openTrip: (data) => openTrip(data.id),
   newTrip() { draft = { name: "", pin: "", photo: "", destination: null, start: null, days: 1 }; open("NEW"); },
-  editTrip() { draft = { edit: true, name: state.tripName, photo: state.tripPhoto, destination: state.destination, start: state.startDate, days: state.days.length }; openEdit(); },
+  editTrip() { draft = { edit: true, name: state.tripName, photo: state.tripPhoto, tripCover: state.tripCover, tripCoverY: state.tripCoverY, destination: state.destination, start: state.startDate, days: state.days.length }; openEdit(); },
   destination: () => openSearch("destination"),
   town: (data) => chooseTown(search.places[Number(data.index)]),
   dates() {
@@ -948,7 +987,7 @@ const forms = {
   },
   async new(data) {
     if (!draft.destination) throw new Error("여행지를 골라 주세요");
-    await createTrip(data.get("name").trim(), data.get("pin"), { days: draft.days, startDate: draft.start, tripPhoto: draft.photo, destination: draft.destination });
+    await createTrip(data.get("name").trim(), data.get("pin"), { days: draft.days, startDate: draft.start, tripPhoto: draft.photo, tripCover: draft.tripCover, tripCoverY: draft.tripCoverY, destination: draft.destination });
   },
   async join(data) {
     const tripId = tripIdOf(data.get("link").trim());
@@ -1002,8 +1041,9 @@ root.addEventListener("keydown", (event) => {
     event.target.blur();
   }
   const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-  if (!step || !event.target.matches(".m-grip")) return;
+  if (!step || !event.target.matches(".m-grip, .m-veil")) return;
   event.preventDefault();
+  if (event.target.matches(".m-veil")) return moveCover(currentView().y - step * 5);
   const index = Number(event.target.dataset.index);
   moveStop(index, index + step);
   $(`.m-grip[data-index="${index + step}"]`)?.focus();
@@ -1027,6 +1067,19 @@ root.addEventListener("pointerdown", (event) => {
     holdTurning();
   }
 });
+
+root.addEventListener("pointerdown", (event) => {
+  const image = event.isPrimary && !event.button && event.target.closest(".m-veil") && $(".m-sky img");
+  if (image) slide = { y: event.clientY, from: currentView().y, room: image.offsetHeight - $(".m-tabs").offsetTop };
+});
+addEventListener("pointermove", (event) => { if (slide && event.isPrimary) moveCover(slide.from - (event.clientY - slide.y) / slide.room * 100); });
+for (const type of ["pointerup", "pointercancel"]) {
+  addEventListener(type, (event) => {
+    if (!slide || !event.isPrimary) return;
+    slide = null;
+    if (drawWaiting) render();
+  });
+}
 
 root.addEventListener("dragstart", (event) => { if (pull) event.preventDefault(); });
 

@@ -126,9 +126,13 @@ export function monthOf(date) {
 
 const isSpot = (spot) => Number.isFinite(spot?.lat) && Number.isFinite(spot?.lng);
 
-export const tripLook = ({ startDate, tripPhoto, destination }) => ({
+const jpegOf = (uri) => /^data:image\/jpeg;base64,[\w+/=]+$/.test(uri) ? uri : "";
+
+export const tripLook = ({ startDate, tripPhoto, tripCover, tripCoverY, destination }) => ({
   startDate: /^20\d\d-\d\d-\d\d$/.test(startDate) && !Number.isNaN(Date.parse(startDate)) ? startDate : null,
-  tripPhoto: /^data:image\/jpeg;base64,[\w+/=]+$/.test(tripPhoto) ? tripPhoto : "",
+  tripPhoto: jpegOf(tripPhoto),
+  tripCover: jpegOf(tripCover),
+  tripCoverY: Number.isFinite(parseFloat(tripCoverY)) ? Math.min(100, Math.max(0, parseFloat(tripCoverY))) : 50,
   destination: destination?.name && isSpot(destination.location) ? { name: String(destination.name), country: String(destination.country || ""), location: { lat: destination.location.lat, lng: destination.location.lng } } : null,
 });
 

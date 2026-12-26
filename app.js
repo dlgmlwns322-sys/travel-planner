@@ -144,7 +144,7 @@ function sharedStateSignature() {
     (stop.alternatives || []).map((place) => [place.placeId || null, place.name || "", place.address || "", place.category || ""]),
   ];
   return JSON.stringify({
-    trip: [state.tripName, state.startDate, state.tripPhoto, state.destination],
+    trip: [state.tripName, state.startDate, state.tripPhoto, state.tripCover, state.tripCoverY, state.destination],
     days: state.days.map((day) => day.stops.map(stopFields)),
     wishlist: state.wishlist.map(stopFields),
     selectedHotel: state.selectedHotel,
@@ -459,6 +459,8 @@ function cloudPayload() {
     tripName: state.tripName,
     startDate: state.startDate,
     tripPhoto: state.tripPhoto,
+    tripCover: state.tripCover,
+    tripCoverY: state.tripCoverY,
     destination: state.destination,
     ...state.ledger,
     selectedHotel: state.selectedHotel,
