@@ -76,4 +76,12 @@ const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const { theme_color, background_color } = JSON.parse(read("manifest.json"));
 const themeMeta = read("index.html").match(/name="theme-color" content="([^"]+)"/)?.[1];
 assert.deepEqual([theme_color, background_color, themeMeta], ["#ffffff", "#ffffff", "#ffffff"], "RULE: 폰 맨 아래 시스템 줄은 기본 흰색, 브랜드 색을 넣지 않음");
+
+const sizes = { 48: [".m-search {", ".m-main", ".m-form input {", ".m-date {", ".m-text {", "#mobileToast {"], 36: [".m-pills button {", ".m-box-button {", ".m-add {", ".m-candidate button {", ".m-hotel i {"] };
+const offSizes = (css) => css.split("\n").flatMap((line) => [
+  ...[...line.matchAll(/font-size: (\d+)px/g)].filter(([, size]) => ![20, 16, 14, 12].includes(Number(size))).map(([text]) => `${line.split(" {")[0]} ${text}`),
+  ...[...line.matchAll(/\bgap: (\d+)px/g)].filter(([, gap]) => gap % 4).map(([text]) => `${line.split(" {")[0]} ${text}`),
+]).concat(Object.entries(sizes).flatMap(([height, names]) => names.filter((name) => !css.split("\n").some((line) => line.includes(name) && line.includes(`height: ${height}px`))).map((name) => `${name} 높이 ${height} 아님`)));
+assert.equal(offSizes("a { gap: 6px; font-size: 13px; }").length, 13);
+assert.deepEqual(offSizes(read("mobile.css")), [], "RULE: 글자는 20, 16, 14, 12, 사이는 4의 배수, 버튼과 적는 칸 높이는 48, 작은 버튼은 36 (퍼그마 V2 디자인 가이드)");
 console.log("통과");
