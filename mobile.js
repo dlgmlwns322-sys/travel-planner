@@ -9,7 +9,11 @@ import { GROUPS, groupOf, kindOf, isAirport, pagesTurned, glideTo, openHours, jo
 const root = document.querySelector("#mobile");
 const toastBox = document.querySelector("#mobileToast");
 const confirmBox = document.querySelector("#mobileConfirm");
-const $ = (selector) => root.querySelector(selector);
+const boxes = Object.fromEntries(["PLACES", "PLAN", "TRIP", "SUB"].map((name) => [name, Object.assign(document.createElement("div"), { hidden: true })]));
+root.append(...Object.values(boxes));
+let box = boxes.PLACES;
+const $ = (selector) => box.querySelector(selector);
+const NONE = "<!---->";
 const PAGE_SIZE = 6;
 const ROW_STEP = 88;
 const SORTS = { NEAR: "가까운 순", NEW: "추가한 순", RATING: "별점 높은 순", TABELOG: "타베로그 높은 순" };
@@ -60,6 +64,8 @@ let pull = null;
 let pulled = false;
 let turning = null;
 let drawWaiting = false;
+let listPages = [];
+let fillTimer;
 let trips = [];
 let infoOpen = "";
 let fromOpen = false;
@@ -75,7 +81,7 @@ const isTyping = () => root.contains(document.activeElement) && document.activeE
 const currentView = () => stack.at(-1) || { name: tab };
 
 export function render() {
-  if (drag || (isTyping() && currentView().name !== "SEARCH")) drawWaiting = true;
+  if (drag || turning || (pull && pulled) || (isTyping() && currentView().name !== "SEARCH")) drawWaiting = true;
   else draw();
 }
 
@@ -86,17 +92,50 @@ function draw() {
   pickDay = Math.min(pickDay, state.days.length - 1);
   document.title = `${state.tripName} > TAP`;
   if (view.name === "SEARCH" && root.dataset.view === "SEARCH") return drawResults();
-  const pagerLeft = root.dataset.view === view.name ? $(".m-pager")?.scrollLeft : 0;
+  const moved = root.dataset.view !== view.name;
+  const pagerLeft = moved ? 0 : $(".m-pager")?.scrollLeft;
+  if (moved) stopTurning();
   root.dataset.view = view.name;
-  root.innerHTML = VIEWS[view.name](view);
+  showBox(boxes[stack.length ? "SUB" : tab]);
+  paintParts(view.name, VIEWS[view.name](view));
   if (view.name === "SEARCH") drawResults();
-  if (pagerLeft) $(".m-pager")?.scrollTo(pagerLeft, 0);
+  const pager = $(".m-pager");
+  if (pager) {
+    [...pager.firstChild.children].forEach((page, index) => { if (page.firstChild && page.html !== pageHtml(index)) page.replaceChildren(); });
+    pager.scrollLeft = pagerLeft || 0;
+  }
   syncDots();
   showSelected();
 }
 
+function showBox(next) {
+  if (next === box && !box.hidden) return;
+  if (box.contains(document.activeElement)) document.activeElement.blur();
+  box.hidden = true;
+  box = next;
+  box.hidden = false;
+}
+
+function paintParts(name, parts) {
+  const old = box.view === name ? box.parts : null;
+  box.view = name;
+  box.parts = Array.isArray(parts) ? parts : null;
+  if (!box.parts) box.innerHTML = parts;
+  else if (old?.length !== parts.length) {
+    box.innerHTML = parts.join("");
+    if (box.childNodes.length !== parts.length) throw new Error(`RULE ${name} 화면은 한 칸에 요소 하나만 넣어야 해요`);
+  } else {
+    parts.forEach((part, index) => {
+      if (part === old[index]) return;
+      const made = document.createElement("template");
+      made.innerHTML = part;
+      box.childNodes[index].replaceWith(made.content);
+    });
+  }
+}
+
 function showSelected() {
-  for (const tabs of root.querySelectorAll(".m-tabs, .m-days, .m-pills")) {
+  for (const tabs of box.querySelectorAll(".m-tabs, .m-days, .m-pills")) {
     const on = tabs.querySelector(".on");
     if (!on) continue;
     const left = on.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabs.scrollLeft;
@@ -179,11 +218,11 @@ function change(mutate, message = "") {
     toast("여행을 불러온 뒤에 바꿀 수 있어요");
     return false;
   }
-  const before = message && structuredClone(Object.fromEntries(UNDO_KEYS.map((key) => [key, state[key]])));
+  const before = message && JSON.stringify(Object.fromEntries(UNDO_KEYS.map((key) => [key, state[key] ?? null])));
   mutate();
   hideToast();
   saveAndPaint();
-  if (message) toast(message, "되돌리기", () => { Object.assign(state, before); closeStop(); saveAndPaint(); });
+  if (message) toast(message, "되돌리기", () => { Object.assign(state, JSON.parse(before)); closeStop(); saveAndPaint(); });
   return true;
 }
 
@@ -242,29 +281,35 @@ function placesView(view) {
   if (!kinds.includes(filter.kind)) filter.kind = "전체";
   const matches = (place) => (filter.kind === "전체" || kindOf(place.category) === filter.kind) && (!filter.card || takesCard(place) === (filter.card === "YES"));
   const places = sortBy(inGroup.filter(matches), filter.sort);
-  const pages = Array.from({ length: Math.ceil(places.length / PAGE_SIZE) }, (_, page) => places.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE));
+  listPages = Array.from({ length: Math.ceil(places.length / PAGE_SIZE) }, (_, page) => places.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE));
   const label = kinds.length > 1
     ? `<div class="m-pills">${["전체", ...kinds].map((kind) => `<button class="${kind === filter.kind ? "on" : ""}" data-act="kind" data-kind="${escapeHtml(kind)}">${escapeHtml(kind)}</button>`).join("")}</div>`
     : `<span>모아 둔 곳 ${places.length}곳</span>`;
-  const info = saved.length ? `<div class="m-info">${label}${sortMenu(filter.sort, Object.keys(SORTS), true)}</div>` : "";
+  const info = saved.length ? `<div class="m-info">${label}${sortMenu(filter.sort, Object.keys(SORTS), true)}</div>` : NONE;
   const list = places.length
-    ? `<div class="m-pager">${pages.map((page, index) => `<section class="m-page">${page.map((place) => placeRow(place, index < 2)).join("")}</section>`).join("")}</div><div class="m-dots">${pages.length > 1 ? pages.map(() => "<i></i>").join("") : ""}</div>`
-    : `<p class="m-empty">${saved.length ? "<b>여기에 맞는 곳이 없어요</b>" : "<b>아직 모아 둔 곳이 없어요</b>가고 싶은 곳을 검색해 추가해 보세요"}</p>`;
-  return `${target ? backBar("후보 고르기") : titleBar()}<button class="m-search" data-act="search">${svg("검색")}장소를 검색해 추가</button>
-    <div class="m-tabs">${GROUPS.map((group) => `<button class="${group === filter.group ? "on" : ""}" data-act="group" data-group="${group}">${group}</button>`).join("")}</div>${info}${list}${placesFoot()}`;
+    ? [`<div class="m-pager"><div class="m-track">${listPages.map(() => `<section class="m-page"></section>`).join("")}</div></div>`, `<div class="m-dots">${listPages.length > 1 ? listPages.map(() => "<i></i>").join("") : ""}</div>`]
+    : [`<p class="m-empty">${saved.length ? "<b>여기에 맞는 곳이 없어요</b>" : "<b>아직 모아 둔 곳이 없어요</b>가고 싶은 곳을 검색해 추가해 보세요"}</p>`, NONE];
+  return [
+    target ? backBar("후보 고르기") : titleBar(),
+    `<button class="m-search" data-act="search">${svg("검색")}장소를 검색해 추가</button>`,
+    `<div class="m-tabs">${GROUPS.map((group) => `<button class="${group === filter.group ? "on" : ""}" data-act="group" data-group="${group}">${group}</button>`).join("")}</div>`,
+    info, ...list, placesFoot(),
+  ];
 }
 
-function placeRow(place, soon) {
+const pageHtml = (index) => listPages[index].map(placeRow).join("");
+
+function placeRow(place) {
   const rawKey = placeKey(place);
   const key = escapeHtml(rawKey);
   const order = picks.indexOf(rawKey) + 1;
   const meters = metersTo(place);
-  return `<article class="m-place"><div class="m-open" data-act="detail" data-key="${key}">${photo(place, soon)}<div class="m-copy"><button><b>${escapeHtml(place.name)}</b></button><small>${star(place.rating)}${kindButton(place)}${meters ? formatDistance(meters) : ""}</small></div></div><button class="m-check ${order ? "on" : ""}" data-act="pick" data-key="${key}" aria-pressed="${order > 0}" aria-label="${escapeHtml(place.name)} 고르기">${order || ""}</button></article>`;
+  return `<article class="m-place"><div class="m-open" data-act="detail" data-key="${key}">${photo(place, true)}<div class="m-copy"><button><b>${escapeHtml(place.name)}</b></button><small>${star(place.rating)}${kindButton(place)}${meters ? formatDistance(meters) : ""}</small></div></div><button class="m-check ${order ? "on" : ""}" data-act="pick" data-key="${key}" aria-pressed="${order > 0}" aria-label="${escapeHtml(place.name)} 고르기">${order || ""}</button></article>`;
 }
 
 const kindButton = (place) => `<button class="m-kind" data-act="editKind" data-key="${escapeHtml(placeKey(place))}" aria-label="${escapeHtml(kindOf(place.category))} 분류 바꾸기">${escapeHtml(kindOf(place.category))}${NEXT}</button>`;
 
-const pickedView = ({ keys }) => `${backBar("고른 곳")}<div class="m-picked-list">${keys.map(savedPlace).filter(Boolean).map((place) => placeRow(place, true)).join("")}</div>${placesFoot()}`;
+const pickedView = ({ keys }) => `${backBar("고른 곳")}<div class="m-picked-list">${keys.map(savedPlace).filter(Boolean).map(placeRow).join("")}</div>${placesFoot()}`;
 const candidateView = () => stack.find(({ name }) => name === "CANDIDATES");
 
 function placesFoot() {
@@ -275,22 +320,47 @@ function placesFoot() {
 }
 
 function syncPicks() {
-  root.querySelectorAll(".m-check").forEach((check) => {
+  box.querySelectorAll(".m-check").forEach((check) => {
     const order = picks.indexOf(check.dataset.key) + 1;
     check.classList.toggle("on", order > 0);
     check.setAttribute("aria-pressed", order > 0);
     check.textContent = order || "";
   });
-  $(".m-foot").outerHTML = placesFoot();
+  box.querySelectorAll(".m-page").forEach((page) => { page.html = null; });
+  const footer = placesFoot();
+  $(".m-foot").outerHTML = footer;
+  if (box.parts) box.parts[box.parts.length - 1] = footer;
   showSelected();
 }
 
 function syncDots() {
   const pager = $(".m-pager");
   if (!pager) return;
-  const dots = root.querySelectorAll(".m-dots i");
-  const page = Math.round(pager.scrollLeft / pager.clientWidth);
-  dots.forEach((dot, index) => dot.classList.toggle("on", index === page));
+  const left = (turning ? turningLeft() : pager.scrollLeft) / pager.clientWidth;
+  const dots = $(".m-dots").children;
+  const dot = dots[Math.round(left)];
+  if (dot && !dot.className) {
+    for (const old of dots) old.className = "";
+    dot.className = "on";
+  }
+  fillPages(Math.floor(left), Math.ceil(left));
+  clearTimeout(fillTimer);
+  if (!turning && !pull) fillTimer = setTimeout(fillNear, 60, pager, Math.round(left));
+}
+
+function fillPages(first, last) {
+  const pages = $(".m-pager").firstChild.children;
+  for (let index = Math.max(0, first); index <= last && pages[index]; index += 1) {
+    if (!pages[index].firstChild) pages[index].innerHTML = pages[index].html = pageHtml(index);
+  }
+}
+
+function fillNear(pager, page) {
+  if ($(".m-pager") !== pager) return;
+  const index = [1, -1, 2, -2, 3, -3].map((step) => page + step).find((near) => pager.firstChild.children[near]?.firstChild === null);
+  if (index === undefined) return;
+  fillPages(index, index);
+  fillTimer = setTimeout(fillNear, 30, pager, page);
 }
 
 function legMeters(index) {
@@ -308,11 +378,16 @@ function planView() {
   const total = meters.reduce((sum, value) => sum + value, 0);
   const canOrder = state.stops.filter((stop) => !stop.isFixed).length > 1;
   const inOrder = ordering && canOrder;
-  const buttons = inOrder ? "" : `<div class="m-pair"><button class="m-line-button" data-act="addPlace">장소 추가</button><button class="m-line-button" data-act="addFree">자유 일정 추가</button></div>${state.days.length > 1 ? `<button class="m-line-button m-red" data-act="removeDay">${state.activeDay + 1}일차 삭제</button>` : ""}`;
-  return `${titleBar()}<div class="m-day-row"><div class="m-tabs">${state.days.map((_, day) => `<button class="${day === state.activeDay ? "on" : ""}" data-act="day" data-day="${day}">${day + 1}일차</button>`).join("")}</div><button class="m-plus" data-act="addDay" aria-label="일차 추가">${svg("더하기")}</button></div>
-    <div class="m-info"><div class="m-from"><button class="${fromOpen ? "up" : ""}" data-act="from" aria-expanded="${fromOpen}"><span>${start ? `${escapeHtml(start.name)}에서 출발` : "출발할 곳 고르기"}</span>${DOWN}</button>${total ? `<span>총 ${formatDistance(total)}</span>` : ""}</div>${canOrder ? `<button class="m-blue" data-act="order">${inOrder ? "완료" : "순서 변경"}</button>` : ""}</div>${fromOpen ? fromBox(start) : ""}
-    <div class="m-stops">${state.stops.map((stop, index) => index < first ? "" : stopRow(stop, index, index - first + 1, meters[index], inOrder)).join("")}</div>
-    ${buttons}${foot()}`;
+  return [
+    titleBar(),
+    `<div class="m-day-row"><div class="m-tabs">${state.days.map((_, day) => `<button class="${day === state.activeDay ? "on" : ""}" data-act="day" data-day="${day}">${day + 1}일차</button>`).join("")}</div><button class="m-plus" data-act="addDay" aria-label="일차 추가">${svg("더하기")}</button></div>`,
+    `<div class="m-info"><div class="m-from"><button class="${fromOpen ? "up" : ""}" data-act="from" aria-expanded="${fromOpen}"><span>${start ? `${escapeHtml(start.name)}에서 출발` : "출발할 곳 고르기"}</span>${DOWN}</button>${total ? `<span>총 ${formatDistance(total)}</span>` : ""}</div>${canOrder ? `<button class="m-blue" data-act="order">${inOrder ? "완료" : "순서 변경"}</button>` : ""}</div>`,
+    fromOpen ? fromBox(start) : NONE,
+    `<div class="m-stops">${state.stops.map((stop, index) => index < first ? "" : stopRow(stop, index, index - first + 1, meters[index], inOrder)).join("")}</div>`,
+    inOrder ? NONE : `<div class="m-pair"><button class="m-line-button" data-act="addPlace">장소 추가</button><button class="m-line-button" data-act="addFree">자유 일정 추가</button></div>`,
+    inOrder || state.days.length < 2 ? NONE : `<button class="m-line-button m-red" data-act="removeDay">${state.activeDay + 1}일차 삭제</button>`,
+    foot(),
+  ];
 }
 
 const choice = (place, about, on, act, extra) => `<button data-act="${act}" ${extra} aria-pressed="${on}">${photo(place)}<span class="m-copy"><b>${escapeHtml(place.name)}</b>${about ? `<small>${escapeHtml(about)}</small>` : ""}</span><i class="m-picked">${on ? svg("체크") : ""}</i></button>`;
@@ -486,11 +561,18 @@ function tripView() {
   const hotel = getHotelStop();
   const picking = infoOpen === "hotel";
   const others = trips.filter((trip) => trip.id !== activeTripId).map((trip) => `<button class="m-place m-trip" data-act="openTrip" data-id="${escapeHtml(trip.id)}">${cover(trip.tripPhoto)}<span class="m-copy"><b>${escapeHtml(trip.name || "이름 없는 여행")}</b><small>${tripWhen(trip.startDate, trip.days)}</small></span><i class="m-picked"></i></button>`).join("");
-  const hotelBox = picking ? `<div class="m-panel m-choices">${hotels().map((place, index) => choice(place, place.address, isSamePlace(place, hotel), "hotel", `data-index="${index}"`)).join("")}<hr />${more("숙소 추가", "findHotel")}</div>` : "";
-  return `${titleBar("여행")}<div class="m-trips"><div class="m-place m-trip">${cover(state.tripPhoto)}<div class="m-copy"><div class="m-name"><b>${escapeHtml(state.tripName)}</b><button class="m-memo" data-act="editTrip" aria-label="여행 수정">${PENCIL}</button></div><small>${tripWhen(state.startDate, state.days.length)}</small></div><i class="m-picked on">${svg("체크")}</i></div>${others}</div>
-    <div class="m-pair"><button class="m-line-button" data-act="newTrip">새 여행 만들기</button><button class="m-line-button" data-act="joinTrip">링크로 참여하기</button></div><hr class="m-wide" />
-    <h3>${escapeHtml(state.tripName)}</h3><button class="m-hotel" data-act="info" data-info="hotel" aria-expanded="${picking}">${photo(hotel || { isHotel: true }, true)}<span><small>숙소</small><b>${escapeHtml(hotel?.name || "어디서 묵으세요?")}</b></span><i>${picking ? "닫기" : hotel ? "바꾸기" : "고르기"}</i></button>${hotelBox}
-    <button class="m-invite" data-act="share">${POP}<span><b>일행 초대하기</b><small>공유 링크 복사</small></span>${svg("복사")}</button>${foot()}`;
+  const hotelBox = picking ? `<div class="m-panel m-choices">${hotels().map((place, index) => choice(place, place.address, isSamePlace(place, hotel), "hotel", `data-index="${index}"`)).join("")}<hr />${more("숙소 추가", "findHotel")}</div>` : NONE;
+  return [
+    titleBar("여행"),
+    `<div class="m-trips"><div class="m-place m-trip">${cover(state.tripPhoto)}<div class="m-copy"><div class="m-name"><b>${escapeHtml(state.tripName)}</b><button class="m-memo" data-act="editTrip" aria-label="여행 수정">${PENCIL}</button></div><small>${tripWhen(state.startDate, state.days.length)}</small></div><i class="m-picked on">${svg("체크")}</i></div>${others}</div>`,
+    `<div class="m-pair"><button class="m-line-button" data-act="newTrip">새 여행 만들기</button><button class="m-line-button" data-act="joinTrip">링크로 참여하기</button></div>`,
+    `<hr class="m-wide" />`,
+    `<h3>${escapeHtml(state.tripName)}</h3>`,
+    `<button class="m-hotel" data-act="info" data-info="hotel" aria-expanded="${picking}">${photo(hotel || { isHotel: true }, true)}<span><small>숙소</small><b>${escapeHtml(hotel?.name || "어디서 묵으세요?")}</b></span><i>${picking ? "닫기" : hotel ? "바꾸기" : "고르기"}</i></button>`,
+    hotelBox,
+    `<button class="m-invite" data-act="share">${POP}<span><b>일행 초대하기</b><small>공유 링크 복사</small></span>${svg("복사")}</button>`,
+    foot(),
+  ];
 }
 
 const cover = (uri) => `<span class="m-photo">${uri ? `<img src="${uri}" alt="" />` : svg("여행")}</span>`;
@@ -651,8 +733,9 @@ function putPlaces(places) {
 function applyFilter(next) {
   Object.assign(currentView().name === "SEARCH" ? search : filter, next);
   menuOpen = false;
-  draw();
+  stopTurning();
   $(".m-pager")?.scrollTo(0, 0);
+  draw();
 }
 
 const actions = {
@@ -940,9 +1023,9 @@ root.addEventListener("pointerdown", (event) => {
   const strip = event.button === 0 && event.target.closest(event.pointerType === "mouse" ? ".m-tabs, .m-days, .m-pills, .m-pager" : ".m-pager");
   pulled = false;
   pull = strip ? { strip, x: event.clientX, y: event.clientY, trail: [] } : null;
-  if (pull && turning?.strip === strip && Math.abs(strip.scrollLeft - turning.target) > 20) {
+  if (pull && turning?.strip === strip && Math.abs(turningLeft() - turning.target) > 20) {
     pull.caught = turning.target;
-    turning = null;
+    holdTurning();
   }
 });
 
@@ -954,12 +1037,13 @@ addEventListener("pointermove", (event) => {
   pull.trail.push({ x: event.clientX, time: event.timeStamp });
   if (!pulled) {
     if (Math.abs(moved) < Math.max(5, Math.abs(event.clientY - pull.y))) return;
+    const target = turning?.strip === pull.strip ? turning.target : null;
+    if (turning) holdTurning();
     pull.left = pull.strip.scrollLeft;
-    pull.from = pull.caught ?? (turning?.strip === pull.strip ? turning.target : pull.left);
-    turning = null;
+    pull.from = pull.caught ?? target ?? pull.left;
+    pull.strip.style.scrollSnapType = "none";
+    pulled = true;
   }
-  pulled = true;
-  pull.strip.style.scrollSnapType = "none";
   pull.strip.scrollLeft = pull.left - moved;
 });
 
@@ -974,27 +1058,57 @@ for (const type of ["pointerup", "pointercancel"]) {
       turnPage({ ...pull, from: pull.strip.scrollLeft }, pull.x, event.timeStamp);
     }
     pull = null;
+    if (drawWaiting && !turning) render();
   });
 }
 
+const turningLeft = () => glideTo(turning.start, turning.target, turning.motion.currentTime ?? 0);
+
+function holdTurning() {
+  const { strip, motion } = turning;
+  const left = turningLeft();
+  motion.cancel();
+  turning = null;
+  strip.scrollLeft = left;
+}
+
+function stopTurning() {
+  if (!turning) return;
+  turning.motion.cancel();
+  turning.strip.style.scrollSnapType = "";
+  turning = null;
+}
+
 function turnPage({ strip, from, x, trail }, end, now) {
+  if (strip !== $(".m-pager")) {
+    strip.style.scrollSnapType = "";
+    return;
+  }
   const width = strip.clientWidth;
   const recent = trail.filter(({ time }) => now - time < 80);
   const speed = recent.length ? (end - recent[0].x) / Math.max(8, now - recent[0].time) : 0;
   const frame = recent.length > 1 ? Math.min(17, Math.max(8, (recent.at(-1).time - recent[0].time) / (recent.length - 1))) : 16;
   const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(from / width) + pagesTurned(end - x, speed, width, frame)) * width));
-  const turn = turning = { strip, target };
   const start = strip.scrollLeft;
-  const started = performance.now();
-  const step = () => {
+  const places = [start];
+  while (places.at(-1) !== target) {
+    if (places.length > 300) throw new Error("RULE 넘기기 계산이 끝나지 않음");
+    places.push(glideTo(start, target, places.length * 16));
+  }
+  fillPages(Math.floor(Math.min(start, target) / width), Math.ceil(Math.max(start, target) / width));
+  strip.scrollLeft = target;
+  const motion = strip.firstChild.animate(places.map((left) => ({ transform: `translateX(${target - left}px)` })), (places.length - 1) * 16);
+  motion.startTime = document.timeline.currentTime;
+  const turn = turning = { strip, target, start, motion };
+  motion.onfinish = () => {
     if (turning !== turn) return;
-    const left = glideTo(start, target, performance.now() - started);
-    strip.scrollLeft = left;
-    if (strip.isConnected && left !== target) return requestAnimationFrame(step);
-    turning = null;
-    strip.style.scrollSnapType = "";
+    stopTurning();
+    syncDots();
+    if (drawWaiting) render();
   };
-  requestAnimationFrame(step);
+  places.forEach((left, index) => {
+    if (index && Math.round(left / width) !== Math.round(places[index - 1] / width)) setTimeout(() => { if (turning === turn) syncDots(); }, index * 16);
+  });
 }
 
 function moveStop(from, to) {
@@ -1009,8 +1123,9 @@ root.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   root.classList.add("m-dragging");
   root.setPointerCapture(event.pointerId);
+  box.parts = null;
   const from = Number(grip.dataset.index);
-  const rows = [...root.querySelectorAll(".m-stop")];
+  const rows = [...box.querySelectorAll(".m-stop")];
   const row = grip.closest(".m-stop");
   row.classList.add("m-drag");
   drag = { pointerId: event.pointerId, from, to: from, row, rows, y: event.clientY, startY: event.clientY + scrollY, ...moveInsertionBounds(state.activeDay, state.activeDay, from) };

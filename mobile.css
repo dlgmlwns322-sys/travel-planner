@@ -4,8 +4,9 @@ html { scrollbar-gutter: stable; -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--ink); background: #fff; font: 400 16px/22px Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; -webkit-tap-highlight-color: transparent; }
 dialog:not([open]) { display: none !important; }
 #mobile { max-width: 430px; min-height: 100dvh; margin: 0 auto; padding: calc(8px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom)); overflow-x: clip; }
-#mobile:has(.m-bar) { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
-#mobile:has(.m-bar-row) { padding-bottom: calc(208px + env(safe-area-inset-bottom)); }
+#mobile:has(> :not([hidden]) .m-bar) { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
+#mobile:has(> :not([hidden]) .m-bar-row) { padding-bottom: calc(208px + env(safe-area-inset-bottom)); }
+@supports (content-visibility: hidden) { #mobile > [hidden] { display: block; height: 0; content-visibility: hidden; } }
 #mobile :is(h1, h2, h3, p), #mobileConfirm p { margin: 0; }
 #mobile :is(button, input), #mobileToast button, #mobileConfirm button { margin: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; text-align: left; touch-action: manipulation; }
 #mobile :is(button, a, input):focus-visible { outline: 2px solid var(--blue-ink); outline-offset: 2px; }
@@ -62,7 +63,9 @@ dialog:not([open]) { display: none !important; }
 #mobile .m-menu hr { margin: 6px 14px; }
 
 .m-pager { margin: 0 -20px; scroll-snap-type: x mandatory; touch-action: pan-y pinch-zoom; }
-.m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-height: 464px; }
+.m-track { display: flex; width: 100%; will-change: transform; }
+.m-page { flex: none; width: 100%; padding: 0 20px; scroll-snap-align: start; }
+.m-page:empty { height: 464px; }
 .m-picked-list { padding-top: 14px; }
 .m-place, .m-stop-line, .m-result { display: flex; align-items: center; height: 64px; }
 .m-place + .m-place { margin-top: 16px; }
@@ -226,8 +229,8 @@ dialog:not([open]) { display: none !important; }
 #mobileToast.on { opacity: 1; pointer-events: auto; transform: none; }
 #mobileToast span { flex: 1; min-width: 0; }
 #mobileToast button { flex: none; margin: -14px -18px; padding: 14px 18px; font-weight: 600; }
-#mobile:has(.m-bar) + #mobileToast { bottom: calc(156px + env(safe-area-inset-bottom)); }
-#mobile:has(.m-bar-row) + #mobileToast { bottom: calc(200px + env(safe-area-inset-bottom)); }
+#mobile:has(> :not([hidden]) .m-bar) + #mobileToast { bottom: calc(156px + env(safe-area-inset-bottom)); }
+#mobile:has(> :not([hidden]) .m-bar-row) + #mobileToast { bottom: calc(200px + env(safe-area-inset-bottom)); }
 #mobileConfirm { --button: 46px; width: min(310px, calc(100vw - 40px)); padding: 20px; border: 0; border-radius: 16px; color: var(--ink); text-align: center; }
 #mobileConfirm::backdrop { background: rgba(30, 33, 38, .5); }
 #mobileConfirm strong { display: block; font-weight: 600; }
