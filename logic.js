@@ -16,10 +16,15 @@ const AIRPORT_NAME = /(공항|空港|airport)(\s*\([^)]*\))?([\s제\d여객국�
 
 export const isAirport = (place) => place.fixedRole?.startsWith("airport") || /공항$/.test(place.category) || (groupOf(place) === "기타" && AIRPORT_NAME.test(place.name));
 
-export function pagesTurned(moved, speed, width) {
-  const reach = moved + speed * 250;
-  if (moved * reach <= 0 || Math.abs(reach) <= 80) return 0;
-  return -Math.sign(moved) * Math.max(1, Math.round(Math.abs(reach) / width));
+export function pagesTurned(moved, speed, width, frame) {
+  const reach = Math.abs(moved) + 40 * Math.abs(speed) * frame;
+  if (reach <= 80 || (moved * speed < 0 && Math.abs(speed) > 0.05)) return 0;
+  return -Math.sign(moved) * Math.max(1, Math.round(reach / (width * 0.78)));
+}
+
+export function glideTo(from, to, elapsed) {
+  const left = (to - from) * 0.9 ** (elapsed / 16);
+  return Math.abs(left) < 1 ? to : to - left;
 }
 
 const NAVER_GROUPS = [

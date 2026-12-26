@@ -4,7 +4,7 @@ import {
   fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
 } from "./app.js";
-import { GROUPS, groupOf, kindOf, isAirport, pagesTurned,openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
+import { GROUPS, groupOf, kindOf, isAirport, pagesTurned, glideTo, openHours, josa, removeDay, isVisit, addDays, dateText, daysBetween, monthOf } from "./logic.js";
 
 const root = document.querySelector("#mobile");
 const toastBox = document.querySelector("#mobileToast");
@@ -937,6 +937,10 @@ root.addEventListener("pointerdown", (event) => {
   const strip = event.button === 0 && event.target.closest(event.pointerType === "mouse" ? ".m-tabs, .m-days, .m-pills, .m-pager" : ".m-pager");
   pulled = false;
   pull = strip ? { strip, x: event.clientX, y: event.clientY, trail: [] } : null;
+  if (pull && turning?.strip === strip && Math.abs(strip.scrollLeft - turning.target) > 20) {
+    pull.caught = turning.target;
+    turning = null;
+  }
 });
 
 root.addEventListener("dragstart", (event) => { if (pull) event.preventDefault(); });
@@ -948,7 +952,7 @@ addEventListener("pointermove", (event) => {
   if (!pulled) {
     if (Math.abs(moved) < Math.max(5, Math.abs(event.clientY - pull.y))) return;
     pull.left = pull.strip.scrollLeft;
-    pull.from = turning?.strip === pull.strip ? turning.target : pull.left;
+    pull.from = pull.caught ?? (turning?.strip === pull.strip ? turning.target : pull.left);
     turning = null;
   }
   pulled = true;
@@ -962,24 +966,32 @@ for (const type of ["pointerup", "pointercancel"]) {
   addEventListener(type, (event) => {
     if (!event.isPrimary) return;
     if (pulled && pull?.strip.matches(".m-pager")) turnPage(pull, type === "pointerup" ? event.clientX : pull.x, event.timeStamp);
+    else if (pull?.caught !== undefined) {
+      pulled = true;
+      turnPage({ ...pull, from: pull.strip.scrollLeft }, pull.x, event.timeStamp);
+    }
     pull = null;
   });
 }
 
 function turnPage({ strip, from, x, trail }, end, now) {
   const width = strip.clientWidth;
-  const recent = trail.find(({ time }) => now - time < 80);
-  const speed = recent ? (end - recent.x) / Math.max(8, now - recent.time) : 0;
-  const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(from / width) + pagesTurned(end - x, speed, width)) * width));
+  const recent = trail.filter(({ time }) => now - time < 80);
+  const speed = recent.length ? (end - recent[0].x) / Math.max(8, now - recent[0].time) : 0;
+  const frame = recent.length > 1 ? Math.min(17, Math.max(8, (recent.at(-1).time - recent[0].time) / (recent.length - 1))) : 16;
+  const target = Math.max(0, Math.min(strip.scrollWidth - width, (Math.round(from / width) + pagesTurned(end - x, speed, width, frame)) * width));
   const turn = turning = { strip, target };
-  const snap = () => {
+  const start = strip.scrollLeft;
+  const started = performance.now();
+  const step = () => {
     if (turning !== turn) return;
-    if (Math.abs(strip.scrollLeft - target) >= 1) return strip.addEventListener("scrollend", snap, { once: true });
+    const left = glideTo(start, target, performance.now() - started);
+    strip.scrollLeft = left;
+    if (strip.isConnected && left !== target) return requestAnimationFrame(step);
     turning = null;
     strip.style.scrollSnapType = "";
   };
-  snap();
-  if (turning) strip.scrollTo({ left: target, behavior: "smooth" });
+  requestAnimationFrame(step);
 }
 
 function moveStop(from, to) {

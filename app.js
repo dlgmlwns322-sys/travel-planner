@@ -13,7 +13,11 @@ function storageKey() {
   return `${STORAGE_KEY_PREFIX}:${activeTripId || "draft"}`;
 }
 
-const state = loadState();
+const LAST_TRIP_KEY = `${STORAGE_KEY_PREFIX}:last`;
+const opened = loadState();
+const resumed = !activeTripId && isBlank(opened) && localStorage.getItem(LAST_TRIP_KEY);
+if (resumed) enterTrip(resumed);
+const state = resumed ? loadState() : opened;
 Object.defineProperty(state, "stops", { get: () => state.days[state.activeDay].stops });
 let mapsReady = false;
 let mapsBoot = null;
@@ -75,6 +79,15 @@ function loadState() {
     }
   } catch {}
   return { tripName: "오사카 여행", ...tripLook({}), activeDay: 0, days: normalizeDays([]), wishlist: [], ledger: {}, selectedHotel: null, stopsVersion: null, unsavedBase: null };
+}
+
+function isBlank(trip) {
+  return trip.tripName === "오사카 여행" && !trip.wishlist.length && !trip.selectedHotel && trip.days.every((day) => !day.stops.length);
+}
+
+function enterTrip(tripId) {
+  activeTripId = tripId;
+  history.replaceState(history.state, "", `${location.pathname}?trip=${encodeURIComponent(tripId)}`);
 }
 
 function normalizeSelectedHotel(value) {
@@ -166,9 +179,16 @@ async function bootSupabase() {
     }
     if (!session) throw new Error("익명 세션을 만들지 못했습니다.");
 
+    if (!activeTripId && isBlank(state)) {
+      const [recent] = await listTrips();
+      if (recent && isBlank(state)) enterTrip(recent.id);
+    }
     if (activeTripId) {
       await openSharedTrip(activeTripId);
-      if (cloudReady) subscribeToTripChanges();
+      if (cloudReady) {
+        localStorage.setItem(LAST_TRIP_KEY, activeTripId);
+        subscribeToTripChanges();
+      }
     }
   } catch (error) {
     console.error("Supabase initialization failed", error);
@@ -188,11 +208,11 @@ async function shareTrip(pin) {
     showProblem();
     return false;
   }
-  activeTripId = data;
-  history.replaceState(history.state, "", `${location.pathname}?trip=${activeTripId}`);
+  enterTrip(data);
   cloudReady = true;
   await saveToCloud();
   if (cloudSaveFailed) return false;
+  localStorage.setItem(LAST_TRIP_KEY, data);
   localStorage.removeItem(`${STORAGE_KEY_PREFIX}:draft`);
   subscribeToTripChanges();
   return true;
@@ -255,6 +275,7 @@ async function leaveTrip() {
   clearTimeout(localSaveTimer);
   localSaveTimer = 0;
   localStorage.removeItem(storageKey());
+  localStorage.removeItem(LAST_TRIP_KEY);
   window.addEventListener("pageshow", () => location.reload());
   const [next] = supabase ? await listTrips().catch(() => []) : [];
   location.replace(next ? `${location.pathname}?trip=${encodeURIComponent(next.id)}` : location.pathname);
@@ -272,6 +293,10 @@ async function openSharedTrip(tripId) {
     return false;
   }
   if (!loaded.data) {
+    if (resumed === tripId) {
+      localStorage.removeItem(LAST_TRIP_KEY);
+      return location.replace(location.pathname);
+    }
     await uiReady;
     const pin = ui.askPin();
     if (!pin || !await joinTrip(tripId, pin.trim())) return;

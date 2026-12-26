@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addDays, dateText, daysBetween, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, tripLook, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, glideTo, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -68,8 +68,9 @@ const notAirports = [["스타벅스 간사이공항", "카페"], ["김포공항�
 const airportOf = ([name, category]) => Boolean(isAirport({ name, category }));
 assert.deepEqual([airports.every(airportOf), notAirports.some(airportOf), Boolean(isAirport({ name: "도착", fixedRole: "airport_arrival" }))], [true, false, true]);
 
-assert.deepEqual([[-100, -0.8], [-160, -1.3], [-250, -3], [-330, -5], [250, 3], [-250, 0]].map(([moved, speed]) => pagesTurned(moved, speed, 390)), [1, 1, 3, 4, -3, 1]);
-assert.ok([[-10, -0.2], [-60, 0], [-120, 1]].every(([moved, speed]) => pagesTurned(moved, speed, 390) === 0));
+assert.deepEqual([[-100, -0.6], [-120, -1], [-150, -1.5], [-180, -2], [-200, -3], [200, 3], [-250, 0]].map(([moved, speed]) => [16, 8].map((frame) => pagesTurned(moved, speed, 390, frame))), [[2, 1], [2, 1], [4, 2], [5, 3], [7, 4], [-7, -4], [1, 1]]);
+assert.deepEqual([0, 16, 5000].map((elapsed) => glideTo(100, 1300, elapsed)), [100, 220, 1300]);
+assert.ok([[-10, -0.1], [-60, 0], [-120, 1]].every(([moved, speed]) => pagesTurned(moved, speed, 390, 16) === 0));
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const { theme_color, background_color } = JSON.parse(read("manifest.json"));
