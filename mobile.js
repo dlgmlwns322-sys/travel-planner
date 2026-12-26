@@ -35,12 +35,14 @@ const ICONS = {
   더하기: "M12 5v14M5 12h14",
   체크: "M5 12l5 5 9-10",
   손잡이: "M5 9h14M5 15h14",
+  복사: "M10.5 8h7A1.5 1.5 0 0 1 19 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 9 17.5v-8A1.5 1.5 0 0 1 10.5 8zM15 5.5A1.5 1.5 0 0 0 13.5 4h-7A1.5 1.5 0 0 0 5 5.5v8A1.5 1.5 0 0 0 6.5 15",
 };
 const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const DOWN = `<svg class="m-down" viewBox="0 0 12 24" aria-hidden="true"><path d="M1 9.5l5 5 5-5"/></svg>`;
 const NEXT = `<svg class="m-next" viewBox="0 0 8 24" aria-hidden="true"><path d="M1 6l6 6-6 6"/></svg>`;
 const memoIcon = (written) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v8.3L9.5 14h-7z"/><path d="M9.5 14v-3.7h4${written ? "M5.25 5.5h5.5M5.25 8.25h3" : ""}"/></svg>`;
-const PENCIL = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5v-3l8-8 3 3-8 8zM8.7 4.3l3 3"/></svg>`;
+const POP = `<svg class="m-pop" viewBox="0 0 60 44" aria-hidden="true"><path d="M6 15.5V6M29 21l4.300-8.500M46 36.500l8-5"/></svg>`;
+const PENCIL =`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5v-3l8-8 3 3-8 8zM8.7 4.3l3 3"/></svg>`;
 const star = (rating, className = "") => rating ? `<span class="m-star ${className}"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 0l2.06 4.17 4.6.67-3.33 3.24.78 4.58L7 10.5l-4.11 2.16.78-4.58L.34 4.84l4.6-.67z"/></svg>${Number(rating).toFixed(1)}</span>` : "";
 
 const stack = [];
@@ -482,12 +484,13 @@ function hotels() {
 
 function tripView() {
   const hotel = getHotelStop();
-  const row = (label, right, act, extra = "") => `<button class="m-row" data-act="${act}" ${extra}><span>${label}</span>${right}</button>`;
+  const picking = infoOpen === "hotel";
   const others = trips.filter((trip) => trip.id !== activeTripId).map((trip) => `<button class="m-place m-trip" data-act="openTrip" data-id="${escapeHtml(trip.id)}">${cover(trip.tripPhoto)}<span class="m-copy"><b>${escapeHtml(trip.name || "이름 없는 여행")}</b><small>${tripWhen(trip.startDate, trip.days)}</small></span><i class="m-picked"></i></button>`).join("");
-  const hotelBox = infoOpen === "hotel" ? `<div class="m-panel m-choices">${hotels().map((place, index) => choice(place, place.address, isSamePlace(place, hotel), "hotel", `data-index="${index}"`)).join("")}<hr />${more("숙소 추가", "findHotel")}</div>` : "";
+  const hotelBox = picking ? `<div class="m-panel m-choices">${hotels().map((place, index) => choice(place, place.address, isSamePlace(place, hotel), "hotel", `data-index="${index}"`)).join("")}<hr />${more("숙소 추가", "findHotel")}</div>` : "";
   return `${titleBar("여행")}<div class="m-trips"><div class="m-place m-trip">${cover(state.tripPhoto)}<div class="m-copy"><div class="m-name"><b>${escapeHtml(state.tripName)}</b><button class="m-memo" data-act="editTrip" aria-label="여행 수정">${PENCIL}</button></div><small>${tripWhen(state.startDate, state.days.length)}</small></div><i class="m-picked on">${svg("체크")}</i></div>${others}</div>
     <div class="m-pair"><button class="m-line-button" data-act="newTrip">새 여행 만들기</button><button class="m-line-button" data-act="joinTrip">링크로 참여하기</button></div><hr class="m-wide" />
-    <h3>${escapeHtml(state.tripName)}</h3><div class="m-this">${row("숙소", `<em class="${infoOpen === "hotel" ? "up" : ""}"><span>${escapeHtml(hotel?.name || "고르기")}</span>${DOWN}</em>`, "info", `data-info="hotel" aria-expanded="${infoOpen === "hotel"}"`)}${hotelBox}${row("공유 링크", "<em>복사</em>", "share")}</div>${foot()}`;
+    <h3>${escapeHtml(state.tripName)}</h3><button class="m-hotel" data-act="info" data-info="hotel" aria-expanded="${picking}">${photo(hotel || { isHotel: true }, true)}<span><small>숙소</small><b>${escapeHtml(hotel?.name || "어디서 묵으세요?")}</b></span><i>${picking ? "닫기" : hotel ? "바꾸기" : "고르기"}</i></button>${hotelBox}
+    <button class="m-invite" data-act="share">${POP}<span><b>일행 초대하기</b><small>공유 링크 복사</small></span>${svg("복사")}</button>${foot()}`;
 }
 
 const cover = (uri) => `<span class="m-photo">${uri ? `<img src="${uri}" alt="" />` : svg("여행")}</span>`;

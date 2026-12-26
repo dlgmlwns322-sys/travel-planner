@@ -173,19 +173,25 @@ dialog:not([open]) { display: none !important; }
 #mobile .m-trip { width: 100%; }
 #mobile .m-trip + .m-trip { margin-top: 16px; }
 #mobile .m-wide { margin: 20px -20px; }
-#mobile .m-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; height: 48px; }
-.m-row b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.m-row > span { flex: none; }
-.m-row > span:first-child:not(:only-child) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-this .m-row > span:first-child { flex: none; color: var(--gray); }
-.m-row em { display: flex; align-items: center; gap: 8px; min-width: 0; font-style: normal; }
-.m-row em span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-choices { margin: 0 0 12px; padding: 8px 16px; background: var(--soft); }
+.m-hotel { position: relative; display: block; width: 100%; height: 158px; overflow: hidden; border-radius: 18px; }
+.m-hotel .m-photo { grid-template: 100% / 100%; width: 100%; height: 100%; border-radius: 0; }
+.m-hotel .m-photo img { object-position: 50% 62%; }
+.m-hotel::after { position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgba(20, 24, 30, .72)); content: ""; }
+.m-hotel > span:not(.m-photo) { position: absolute; z-index: 1; right: 96px; bottom: 14px; left: 18px; color: #fff; }
+:is(.m-hotel, .m-invite) small { display: block; font-size: 13px; line-height: 18px; }
+.m-hotel b { display: block; overflow: hidden; font-size: 19px; font-weight: 600; line-height: 26px; text-overflow: ellipsis; white-space: nowrap; }
+.m-hotel i { position: absolute; z-index: 1; right: 14px; bottom: 16px; padding: 6px 13px; border-radius: 16px; background: #fff; font-size: 14px; font-style: normal; font-weight: 600; line-height: 20px; }
+#mobile .m-invite { display: flex; align-items: center; gap: 12px; width: 100%; height: 76px; margin-top: 10px; padding: 0 18px; border-radius: 18px; color: #fff; background: var(--blue); }
+.m-invite span { flex: 1; }
+.m-invite b { display: block; font-size: 17px; font-weight: 600; line-height: 24px; }
+#mobile .m-invite svg { stroke: #fff; }
+#mobile .m-invite .m-pop { width: 42px; height: 31px; stroke-width: 7; }
+.m-choices { margin: 10px 0 0; padding: 8px 16px; background: var(--soft); }
 #mobile .m-choices > button { display: flex; align-items: center; gap: 12px; width: 100%; height: 56px; }
 #mobile .m-choices > hr { margin: 0; }
 #mobile .m-choices > button:not([aria-pressed]) { font-weight: 600; }
 .m-choices > hr:first-child { display: none; }
-.m-from-box { margin-bottom: 24px; }
+.m-from-box { margin: 0 0 24px; }
 .m-choices .m-photo { width: 40px; height: 40px; border-radius: 10px; background: #fff; }
 .m-choices .m-copy { gap: 0; margin: 0; line-height: 22px; }
 .m-choices .m-copy small { display: block; overflow: hidden; text-overflow: ellipsis; }
