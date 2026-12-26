@@ -421,7 +421,7 @@ function stopBox(stop, index) {
   const detail = stop.isCustom || stop.isHotelReturn ? "" : `<button class="m-box-button" data-act="stopDetail" data-index="${index}">자세히</button>`;
   const buttons = `<div class="m-days m-stop-days">${detail}${dayButtons(state.activeDay, "moveTo")}<button class="m-box-button m-red" data-act="removeStop">삭제</button></div>`;
   if (!isVisit(stop)) return buttons;
-  const candidates = (stop.alternatives || []).map((place, order) => `<div class="m-candidate"><div class="m-copy"><b>${escapeHtml(place.name)}</b><small>${kindLine(place, straightDistance(stop.location, place.location))}</small></div><button data-act="swap" data-order="${order}" aria-label="${escapeHtml(josa(place.name, "으로/로"))} 바꾸기">바꾸기</button></div>`).join("");
+  const candidates = (stop.alternatives || []).map((place, order) => `<div class="m-candidate"><button class="m-open" data-act="stopDetail" data-index="${index}" data-order="${order}"><span class="m-copy"><b>${escapeHtml(place.name)}</b><small>${kindLine(place, straightDistance(stop.location, place.location))}</small></span></button><button data-act="swap" data-order="${order}" aria-label="${escapeHtml(josa(place.name, "으로/로"))} 바꾸기">바꾸기</button></div>`).join("");
   return `${buttons}<div class="m-panel m-candidates"><h3>후보 리스트</h3>${candidates}${candidates && "<hr />"}<button class="m-more" data-act="addCandidate">${svg("더하기")}후보 추가</button></div>`;
 }
 
@@ -435,8 +435,8 @@ function detailView(view) {
   const bar = view.from === "PLAN" ? "" : view.from === "SEARCH" && !saved ? `<button class="m-main" data-act="addDetail">추가</button>` : dayBar(0);
   return `${backBar("", saved && view.from !== "PLAN" ? `<button class="m-red" data-act="removePlace">삭제</button>` : "")}<div class="m-hero">${photo(place)}</div><h2>${escapeHtml(place.name)}</h2>
     <div class="m-meta">${star(place.rating)}${star(place.tabelogRating, "m-tabelog")}${saved ? kindButton(place) : `<span>${escapeHtml(kindOf(place.category))}</span>`}</div><hr />
-    <button class="m-fact ${view.address ? "up" : ""}" data-act="address" aria-expanded="${Boolean(view.address)}">${svg("기타")}<span>${meters ? `숙소에서 <b>${formatDistance(meters)}</b>` : "주소"}</span>${DOWN}</button>
-    ${view.address ? `<p class="m-address">${escapeHtml(place.address)} <a class="m-blue" href="${escapeHtml(googlePlaceUrl(place))}" target="_blank" rel="noopener">지도</a></p>` : ""}
+    <p class="m-fact">${svg("기타")}<span>${meters ? `숙소에서 <b>${formatDistance(meters)}</b>` : "주소"}</span></p>
+    <p class="m-address">${escapeHtml(place.address)} <a class="m-blue" href="${escapeHtml(googlePlaceUrl(place))}" target="_blank" rel="noopener">지도</a></p>
     ${hours ? `<p class="m-fact">${svg("시간")}${hours.time}</p><p class="m-fact">${svg("달력")}${hours.closed}</p>` : ""}
     ${tags.length ? `<div class="m-tags">${tags.map((tag) => `<span>${tag}</span>`).join("")}</div>` : ""}${foot(bar)}`;
 }
@@ -818,7 +818,7 @@ const actions = {
     $("[name=note]")?.focus();
   },
   editMemo() { memo.edit = true; draw(); $("[name=note]").focus(); },
-  stopDetail(data) { const place = state.stops[Number(data.index)]; open("DETAIL", { key: placeKey(place), place, from: "PLAN" }); },
+  stopDetail({ index, order }) { const stop = state.stops[index]; const place = order ? stop.alternatives[order] : stop; open("DETAIL", { key: placeKey(place), place, from: "PLAN" }); },
   moveTo(data) {
     const day = Number(data.day);
     if (day === state.activeDay) return;
@@ -854,7 +854,6 @@ const actions = {
       closeStop();
     }, `${josa(next.name, "으로/로")} 바꿨어요`);
   },
-  address() { currentView().address = !currentView().address; draw(); },
   editKind({ key }) {
     const place = savedPlace(key);
     const now = groupOf(place);

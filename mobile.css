@@ -143,8 +143,8 @@ dialog:not([open]) { display: none !important; }
 .m-candidate + .m-candidate { margin-top: 16px; }
 .m-candidate .m-copy { margin: 0; }
 .m-candidate b { line-height: 22px; }
-#mobile .m-candidate button { position: relative; flex: none; height: 36px; padding: 0 16px; border-radius: 18px; background: #fff; font-weight: 600; }
-.m-candidate button::after { position: absolute; inset: -4px; content: ""; }
+#mobile .m-candidate button + button { position: relative; flex: none; height: 36px; padding: 0 16px; border-radius: 18px; background: #fff; font-weight: 600; }
+.m-candidate button + button::after { position: absolute; inset: -4px; content: ""; }
 #mobile .m-more { display: flex; align-items: center; gap: 8px; width: 100%; margin: -10px 0; padding: 10px 0; font-weight: 600; }
 .m-dragging { user-select: none; -webkit-user-select: none; }
 .m-dragging :is(.m-panel, .m-stop-days) { display: none; }
@@ -157,7 +157,6 @@ dialog:not([open]) { display: none !important; }
 #mobile h2 { display: -webkit-box; margin: 24px 0 8px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .m-meta { display: flex; align-items: center; gap: 4px; color: var(--gray); font-size: 14px; line-height: 20px; }
 #mobile .m-fact { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 12px; }
-#mobile button.m-fact { width: 100%; margin: -10px 0; padding: 10px 0; }
 .m-fact b { font-weight: 600; }
 #mobile .m-address { margin: 8px 0 12px 32px; color: var(--gray); font-size: 14px; line-height: 20px; }
 .m-tags { display: flex; gap: 8px; margin-top: 20px; }

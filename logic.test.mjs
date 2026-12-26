@@ -77,7 +77,7 @@ const { theme_color, background_color } = JSON.parse(read("manifest.json"));
 const themeMeta = read("index.html").match(/name="theme-color" content="([^"]+)"/)?.[1];
 assert.deepEqual([theme_color, background_color, themeMeta], ["#ffffff", "#ffffff", "#ffffff"], "RULE: 폰 맨 아래 시스템 줄은 기본 흰색, 브랜드 색을 넣지 않음");
 
-const sizes = { 48: [".m-search {", ".m-main", ".m-form input {", ".m-date {", ".m-text {", "#mobileToast {"], 36: [".m-pills button {", ".m-box-button {", ".m-add {", ".m-candidate button {", ".m-hotel i {"] };
+const sizes = { 48: [".m-search {", ".m-main", ".m-form input {", ".m-date {", ".m-text {", "#mobileToast {"], 36: [".m-pills button {", ".m-box-button {", ".m-add {", ".m-candidate button + button {", ".m-hotel i {"] };
 const offSizes = (css) => css.split("\n").flatMap((line) => [
   ...[...line.matchAll(/font-size: (\d+)px/g)].filter(([, size]) => ![20, 16, 14, 12].includes(Number(size))).map(([text]) => `${line.split(" {")[0]} ${text}`),
   ...[...line.matchAll(/\bgap: (\d+)px/g)].filter(([, gap]) => gap % 4).map(([text]) => `${line.split(" {")[0]} ${text}`),
