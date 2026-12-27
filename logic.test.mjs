@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addDays, dateText, daysBetween, glideTo, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, routeLink, sharedName, tripLook, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, glideTo, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pageNumbers, pagesTurned, removeDay, routeLink, sharedName, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -96,6 +96,19 @@ const { theme_color, background_color, share_target } = JSON.parse(read("manifes
 assert.deepEqual(share_target, { action: "./", method: "GET", params: { title: "title", text: "text", url: "url" } });
 const themeMeta = read("index.html").match(/name="theme-color" content="([^"]+)"/)?.[1];
 assert.deepEqual([theme_color, background_color, themeMeta], ["#ffffff", "#ffffff", "#ffffff"], "RULE: 폰 맨 아래 시스템 줄은 기본 흰색, 브랜드 색을 넣지 않음");
+
+const numbers = (page, count) => pageNumbers(page - 1, count).map((index) => index === null ? "…" : index + 1).join(" ");
+assert.equal(numbers(3, 7), "1 2 3 4 5 6 7");
+assert.equal(numbers(1, 34), "1 2 3 4 5 … 34");
+assert.equal(numbers(4, 34), "1 2 3 4 5 … 34");
+assert.equal(numbers(5, 34), "1 … 4 5 6 … 34");
+assert.equal(numbers(30, 34), "1 … 29 30 31 … 34");
+assert.equal(numbers(31, 34), "1 … 30 31 32 33 34");
+assert.equal(numbers(34, 34), "1 … 30 31 32 33 34");
+for (let count = 6; count <= 60; count += 1) for (let page = 1; page <= count; page += 1) {
+  const shown = numbers(page, count).split(" ");
+  assert.ok(shown.length === Math.min(7, count) && shown.includes(String(page)), `RULE: ${count}쪽의 ${page}쪽에서 칸 수가 바뀌거나 지금 쪽이 빠짐`);
+}
 
 const sizes = { 48: [".m-search {", ".m-main", ".m-form input {", ".m-date {", ".m-text {", "#mobileToast {"], 36: [".m-pills button {", ".m-box-button {", ".m-add {", ".m-candidate button + button {", ".m-hotel i {"] };
 const offSizes = (css) => css.split("\n").flatMap((line) => [

@@ -26,6 +26,8 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-head:has(.m-search) { margin-top: 4px; }
 .m-head h1, #mobile h2 { overflow: hidden; font-size: 20px; font-weight: 600; line-height: 28px; }
 .m-head h1 { flex: 1; text-overflow: ellipsis; white-space: nowrap; }
+.m-head h1:has(span) { display: flex; }
+.m-head h1 span { overflow: hidden; text-overflow: ellipsis; }
 .m-logo { flex: none; width: 40px; height: 22px; margin: 0 -3px 5px 12px; background: url(img/tap.svg) center / contain no-repeat; }
 #mobile .m-sky { --top: calc(132px + env(safe-area-inset-top)); position: absolute; top: 0; right: 0; left: 0; display: block; height: calc(44px + var(--top)); overflow: hidden; background: radial-gradient(315px 270px at 8% -54px, rgba(84, 151, 255, .35), rgba(84, 151, 255, .28) 25%, rgba(84, 151, 255, .147) 50%, rgba(84, 151, 255, .042) 75%, rgba(84, 151, 255, 0)), radial-gradient(270px 232px at 85% 1px, rgba(244, 251, 255, .55), rgba(244, 251, 255, .44) 25%, rgba(244, 251, 255, .231) 50%, rgba(244, 251, 255, .066) 75%, rgba(244, 251, 255, 0)), radial-gradient(255px 172px at 51% 81px, rgba(165, 227, 255, .2), rgba(165, 227, 255, .16) 25%, rgba(165, 227, 255, .084) 50%, rgba(165, 227, 255, .024) 75%, rgba(165, 227, 255, 0)), linear-gradient(#aed3ff, #bfddff 44px, #e1f0ff 110px, #fafdff 141px, #fff); }
 #mobile .m-sky:has(img) { height: var(--top); }
@@ -103,7 +105,10 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 #mobile .m-tabelog svg { fill: #f0609a; }
 .m-dots { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
 .m-dots i { width: 6px; height: 6px; border-radius: 50%; background: #c9cdd3; }
-.m-dots .on { background: var(--ink); }
+.m-dots i.on { background: var(--ink); }
+.m-numbers { gap: 0; margin-top: 0; }
+#mobile .m-dots button { width: 36px; height: 32px; color: var(--gray); font-size: 14px; line-height: 32px; }
+#mobile .m-dots button.on { color: var(--ink); font-weight: 600; }
 .m-empty { padding-top: 34vh; color: var(--gray); font-size: 14px; line-height: 20px; text-align: center; }
 .m-empty b { display: block; margin-bottom: 8px; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 22px; }
 

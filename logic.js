@@ -22,6 +22,13 @@ export function pagesTurned(moved, speed, width, frame) {
   return -Math.sign(moved) * Math.max(1, Math.round(reach / (width * 0.78)));
 }
 
+export function pageNumbers(page, count) {
+  if (count <= 7) return Array.from({ length: count }, (_, index) => index);
+  if (page < 4) return [0, 1, 2, 3, 4, null, count - 1];
+  if (page > count - 5) return [0, null, count - 5, count - 4, count - 3, count - 2, count - 1];
+  return [0, null, page - 1, page, page + 1, null, count - 1];
+}
+
 export function glideTo(from, to, elapsed) {
   const left = (to - from) * 0.9 ** (elapsed / 16);
   return Math.abs(left) < 1 ? to : to - left;
