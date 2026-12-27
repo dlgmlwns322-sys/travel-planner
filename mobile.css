@@ -106,7 +106,7 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-dots { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
 .m-dots i { width: 6px; height: 6px; border-radius: 50%; background: #c9cdd3; }
 .m-dots i.on { background: var(--ink); }
-.m-numbers { gap: 0; margin-top: 0; }
+.m-numbers { gap: 0; margin-top: 12px; }
 #mobile .m-dots button { width: 36px; height: 32px; color: var(--gray); font-size: 14px; line-height: 32px; }
 #mobile .m-dots button.on { color: var(--ink); font-weight: 600; }
 .m-empty { padding-top: 34vh; color: var(--gray); font-size: 14px; line-height: 20px; text-align: center; }
