@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addDays, dateText, daysBetween, glideTo, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, tripLook, withoutCopies } from "./logic.js";
+import { addDays, dateText, daysBetween, glideTo, groupOf, isAirport, isFree, kindOf, monthOf, naverKind, naverQueries, openHours, josa, mergeTrip, pagesTurned, removeDay, routeLink, sharedName, tripLook, withoutCopies } from "./logic.js";
 
 const row = (id, sort_order, meta = {}, rest = {}) => ({ place_id: id, name: id, sort_order, planner_meta: { dayIndex: 0, ...meta }, ...rest });
 const list = (id, sort_order, meta) => row(id, sort_order, { isWishlist: true, ...meta });
@@ -73,16 +73,35 @@ assert.deepEqual([[-100, -0.6], [-120, -1], [-150, -1.5], [-180, -2], [-200, -3]
 assert.deepEqual([0, 16, 5000].map((elapsed) => glideTo(100, 1300, elapsed)), [100, 220, 1300]);
 assert.ok([[-10, -0.1], [-60, 0], [-120, 1]].every(([moved, speed]) => pagesTurned(moved, speed, 390, 16) === 0));
 
+const sharedAs = (given) => sharedName(`?${new URLSearchParams(given)}`);
+assert.deepEqual([
+  {}, { trip: "x" }, { title: "이치란 본점", text: "https://maps.app.goo.gl/a1" }, { text: "이치란 본점\nhttps://maps.app.goo.gl/a1" }, { text: "[네이버지도]\n경복궁\n서울 종로구 사직로 161\nhttps://naver.me/a1" },
+  { title: "[네이버 지도] 경복궁" }, { title: "이치란 본점 - Google 지도" }, { url: "https://maps.app.goo.gl/a1" }, { text: "가".repeat(200) },
+].map(sharedAs), [null, null, "이치란 본점", "이치란 본점", "경복궁", "경복궁", "이치란 본점", "", "가".repeat(80)]);
+
+const spots = (count, rest = {}) => Array.from({ length: count }, (_, index) => ({ name: `곳 ${index}`, placeId: `P${index}`, location: { lat: 34 + index, lng: 135 }, ...rest }));
+const google = (places) => Object.fromEntries(new URL(routeLink(places, { korea: false }).url).searchParams);
+assert.deepEqual(google(spots(4)), { api: "1", travelmode: "walking", origin: "34,135", destination: "37,135", waypoints: "35,135|36,135", origin_place_id: "P0", destination_place_id: "P3", waypoint_place_ids: "P1|P2" });
+assert.deepEqual(google(spots(2, { placeId: null })), { api: "1", travelmode: "walking", origin: "34,135", destination: "35,135" });
+assert.equal("origin_place_id" in google(spots(3, { placeId: "naver:경복궁:37,126" })), false);
+assert.equal("waypoint_place_ids" in google([...spots(2), { name: "번호 없는 곳", location: { lat: 1, lng: 2 } }, ...spots(1)]), false);
+assert.deepEqual([google(spots(30)).waypoints.split("|").length, routeLink(spots(30), { korea: false }).count, routeLink(spots(30), { korea: true }).count, routeLink(spots(3), { korea: true }).count], [9, 11, 7, 3]);
+assert.ok(routeLink(spots(30, { placeId: "C".repeat(300) }), { korea: false }).url.length <= 2048);
+const naverRoute = "slat=34&slng=135&sname=%EA%B3%B3%200&dlat=36&dlng=135&dname=%EA%B3%B3%202&v1lat=35&v1lng=135&v1name=%EA%B3%B3%201&appname=https%3A%2F%2Ftap.test%2F";
+assert.equal(routeLink(spots(3), { korea: true, page: "https://tap.test/" }).url, `nmap://route/car?${naverRoute}`);
+assert.equal(routeLink(spots(3), { korea: true, android: true, page: "https://tap.test/" }).url, `intent://route/car?${naverRoute}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`);
+
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
-const { theme_color, background_color } = JSON.parse(read("manifest.json"));
+const { theme_color, background_color, share_target } = JSON.parse(read("manifest.json"));
+assert.deepEqual(share_target, { action: "./", method: "GET", params: { title: "title", text: "text", url: "url" } });
 const themeMeta = read("index.html").match(/name="theme-color" content="([^"]+)"/)?.[1];
 assert.deepEqual([theme_color, background_color, themeMeta], ["#ffffff", "#ffffff", "#ffffff"], "RULE: 폰 맨 아래 시스템 줄은 기본 흰색, 브랜드 색을 넣지 않음");
 
 const sizes = { 48: [".m-search {", ".m-main", ".m-form input {", ".m-date {", ".m-text {", "#mobileToast {"], 36: [".m-pills button {", ".m-box-button {", ".m-add {", ".m-candidate button + button {", ".m-hotel i {"] };
 const offSizes = (css) => css.split("\n").flatMap((line) => [
-  ...[...line.matchAll(/font-size: (\d+)px/g)].filter(([, size]) => ![20, 16, 14, 12].includes(Number(size))).map(([text]) => `${line.split(" {")[0]} ${text}`),
+  ...[...line.matchAll(/font-size: (\d+)px/g)].filter(([, size]) => ![20, 16, 14, 13].includes(Number(size))).map(([text]) => `${line.split(" {")[0]} ${text}`),
   ...[...line.matchAll(/\bgap: (\d+)px/g)].filter(([, gap]) => gap % 4).map(([text]) => `${line.split(" {")[0]} ${text}`),
 ]).concat(Object.entries(sizes).flatMap(([height, names]) => names.filter((name) => !css.split("\n").some((line) => line.includes(name) && line.includes(`height: ${height}px`))).map((name) => `${name} 높이 ${height} 아님`)));
-assert.equal(offSizes("a { gap: 6px; font-size: 13px; }").length, 13);
-assert.deepEqual(offSizes(read("mobile.css")), [], "RULE: 글자는 20, 16, 14, 12, 사이는 4의 배수, 버튼과 적는 칸 높이는 48, 작은 버튼은 36 (퍼그마 V2 디자인 가이드)");
+assert.equal(offSizes("a { gap: 6px; font-size: 12px; }").length, 13);
+assert.deepEqual(offSizes(read("mobile.css")), [], "RULE: 글자는 20, 16, 14, 13, 사이는 4의 배수, 버튼과 적는 칸 높이는 48, 작은 버튼은 36 (퍼그마 V2 디자인 가이드)");
 console.log("통과");

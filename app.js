@@ -1,4 +1,4 @@
-import { isFree, mergeTrip, naverKind, naverQueries, tripLook, withoutCopies } from "./logic.js";
+import { isFree, mergeTrip, naverKind, naverQueries, sharedName, tripLook, withoutCopies } from "./logic.js";
 
 const DEFAULT_CENTER = { lat: 34.6654, lng: 135.5013 };
 const SAME_AREA = 200000;
@@ -8,6 +8,11 @@ const STORAGE_KEY_PREFIX = "namba-walk-planner-v2";
 const REQUIRED_START_TIME = "10:00:00";
 let ui = null;
 let activeTripId = new URLSearchParams(location.search).get("trip");
+const SHARED_KEY = "tap-shared-place";
+const [handedTrip, handed] = JSON.parse(sessionStorage.getItem(SHARED_KEY) || "[]");
+sessionStorage.removeItem(SHARED_KEY);
+const shared = activeTripId ? null : sharedName(location.search);
+if (shared !== null) history.replaceState(null, "", location.pathname);
 
 function storageKey() {
   return `${STORAGE_KEY_PREFIX}:${activeTripId || "draft"}`;
@@ -50,6 +55,8 @@ const tripReady = bootSupabase();
 async function startUi() {
   ui = await import("./mobile.js");
   paint();
+  if (shared !== null) ui.askTrip(shared);
+  else if (handedTrip === activeTripId) ui.addShared(handed);
   tripReady.then(() => { if (!activeTripId || cloudReady) fillMissingPlaces(); });
 }
 
@@ -226,6 +233,11 @@ async function listTrips() {
 
 function openTrip(tripId) {
   location.assign(`${location.pathname}?trip=${encodeURIComponent(tripId)}`);
+}
+
+function handOver(tripId, name) {
+  sessionStorage.setItem(SHARED_KEY, JSON.stringify([tripId, name]));
+  openTrip(tripId);
 }
 
 function tripIdOf(link) {
@@ -881,7 +893,7 @@ function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) 
 
 export {
   state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
-  saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
+  saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, handOver, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
   inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, fillMissingPlaces,
   legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml,

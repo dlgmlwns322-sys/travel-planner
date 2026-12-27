@@ -63,7 +63,7 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-info > * { padding: 8px 0 4px; }
 .m-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mobile .m-info > button { flex: none; margin: -8px 0; padding: 16px 0 12px; }
-.m-from { display: flex; gap: 8px; min-width: 0; white-space: nowrap; }
+.m-from { display: flex; flex: 1; gap: 8px; min-width: 0; white-space: nowrap; }
 #mobile .m-from button { display: flex; align-items: center; gap: 4px; min-width: 0; margin: -12px 0; padding: 12px 0; }
 .m-from button span { overflow: hidden; text-overflow: ellipsis; }
 #mobile .m-from .m-down { height: 20px; }
@@ -110,7 +110,7 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-foot { position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; max-width: 430px; margin: 0 auto; background: #fff; padding-bottom: env(safe-area-inset-bottom); }
 .m-nav, .m-bar { border-top: 1px solid var(--line); }
 .m-nav { display: flex; }
-#mobile .m-nav button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; height: 75px; color: var(--gray); font-size: 12px; line-height: 16px; }
+#mobile .m-nav button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; height: 75px; color: var(--gray); font-size: 13px; line-height: 16px; }
 #mobile .m-nav .on { color: var(--blue-ink); }
 #mobile .m-nav .on svg { stroke: var(--blue-ink); }
 .m-bar { padding: 7px 20px 8px; }
@@ -192,7 +192,7 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-hotel .m-photo img { object-position: 50% 62%; }
 .m-hotel::after { position: absolute; inset: 40% 0 0; background: linear-gradient(transparent, rgba(20, 24, 30, .72)); content: ""; }
 .m-hotel > span:not(.m-photo) { position: absolute; z-index: 1; right: 96px; bottom: 16px; left: 16px; color: #fff; }
-:is(.m-hotel, .m-invite) small { display: block; font-size: 12px; line-height: 16px; }
+:is(.m-hotel, .m-invite) small { display: block; font-size: 13px; line-height: 16px; }
 .m-hotel b { display: block; margin-top: 4px; overflow: hidden; font-size: 20px; font-weight: 600; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
 .m-hotel i { position: absolute; z-index: 1; right: 16px; bottom: 16px; height: 36px; padding: 8px 12px; border-radius: 18px; background: #fff; font-size: 14px; font-style: normal; font-weight: 600; line-height: 20px; }
 #mobile .m-invite { display: flex; align-items: center; gap: 12px; width: 100%; height: 76px; margin-top: 12px; padding: 0 16px; border-radius: 18px; color: #fff; background: var(--blue); }
@@ -208,7 +208,7 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 .m-from-box { margin: -8px 0 20px; }
 .m-choices .m-photo { width: 40px; height: 40px; border-radius: 10px; background: #fff; }
 .m-choices .m-copy { margin: 0; line-height: 22px; }
-.m-choices .m-copy small { display: block; overflow: hidden; font-size: 12px; line-height: 16px; text-overflow: ellipsis; }
+.m-choices .m-copy small { display: block; overflow: hidden; font-size: 13px; line-height: 16px; text-overflow: ellipsis; }
 .m-picked { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border: 1.5px solid #c9cdd3; border-radius: 50%; }
 [aria-pressed="true"] > .m-picked, .m-picked.on { border-color: var(--blue); background: var(--blue); }
 #mobile .m-picked svg { width: 14px; height: 14px; stroke: #fff; stroke-width: 3; }

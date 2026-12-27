@@ -147,6 +147,31 @@ export function removeDay(state, index) {
   });
 }
 
+export function sharedName(query) {
+  const params = new URLSearchParams(query);
+  const given = ["title", "text", "url"].map((key) => params.get(key));
+  if (given.every((value) => value === null)) return null;
+  const lines = given.join("\n").replace(/https?:\/\/\S+/g, "").split("\n");
+  return (lines.map((line) => line.replace(/^\s*\[네이버 ?지도\]/, "").replace(/ - Google (지도|Maps)\s*$/, "").trim()).find(Boolean) || "").slice(0, 80);
+}
+
+export function routeLink(places, { korea, android, page }) {
+  const spots = places.slice(0, korea ? 7 : 11);
+  const [start, end, between] = [spots[0], spots.at(-1), spots.slice(1, -1)];
+  const at = ({ location }) => `${location.lat},${location.lng}`;
+  if (korea) {
+    const query = [["s", start], ["d", end], ...between.map((spot, index) => [`v${index + 1}`, spot])]
+      .map(([key, { location, name }]) => `${key}lat=${location.lat}&${key}lng=${location.lng}&${key}name=${encodeURIComponent(name)}`)
+      .concat(`appname=${encodeURIComponent(page)}`).join("&");
+    return { count: spots.length, url: android ? `intent://route/car?${query}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end` : `nmap://route/car?${query}` };
+  }
+  const params = { api: "1", travelmode: "walking", origin: at(start), destination: at(end), ...(between.length && { waypoints: between.map(at).join("|") }) };
+  const ids = { origin_place_id: start.placeId, destination_place_id: end.placeId, ...(between.length && { waypoint_place_ids: between.map((spot) => spot.placeId).join("|") }) };
+  const link = (all) => `https://www.google.com/maps/dir/?${new URLSearchParams(all)}`;
+  const exact = link({ ...params, ...ids });
+  return { count: spots.length, url: spots.every(({ placeId }) => placeId && !placeId.startsWith("naver:")) && exact.length <= 2048 ? exact : link(params) };
+}
+
 export const isFree = (stop) => Boolean(stop.isCustom && !stop.customStart);
 
 export const isVisit = (stop) => !stop.isFixed && !stop.isHotel && !stop.isHotelReturn && !stop.isCustom;
