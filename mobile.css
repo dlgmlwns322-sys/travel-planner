@@ -125,7 +125,8 @@ html:has(#mobile > :not([hidden]) .m-veil) { overflow: hidden; }
 #mobile .m-main:disabled { opacity: .4; }
 :is(#mobile, #mobileConfirm) .m-line-button { border: 1px solid var(--edge); color: var(--ink); background: #fff; }
 .m-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-#mobile .m-line-button.m-red { margin-top: 8px; color: var(--red); }
+.m-pair > :only-child { grid-column: 1 / -1; }
+#mobile .m-line-button.m-red { margin-top: 8px; border-color: #efc4c4; color: var(--red); }
 
 .m-stops { padding-bottom: 24px; }
 .m-stops:empty { padding: 0; }

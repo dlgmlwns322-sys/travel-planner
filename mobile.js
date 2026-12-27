@@ -405,10 +405,10 @@ function planView() {
   return [
     titleBar(),
     `<div class="m-day-row"><div class="m-tabs">${state.days.map((_, day) => `<button class="${day === state.activeDay ? "on" : ""}" data-act="day" data-day="${day}">${day + 1}일차</button>`).join("")}</div><button class="m-plus" data-act="addDay" aria-label="일차 추가">${svg("더하기")}</button></div>`,
-    `<div class="m-info"><div class="m-from"><button class="${fromOpen ? "up" : ""}" data-act="from" aria-expanded="${fromOpen}"><span>${start ? `${escapeHtml(start.name)}에서 출발` : "출발할 곳 고르기"}</span>${DOWN}</button>${total ? `<span>총 ${formatDistance(total)}</span>` : ""}</div>${!inOrder && routeStops().length > 1 ? `<button class="m-blue" data-act="map">지도</button>` : ""}${canOrder ? `<button class="m-blue" data-act="order">${inOrder ? "완료" : "순서 변경"}</button>` : ""}</div>`,
+    `<div class="m-info"><div class="m-from"><button class="${fromOpen ? "up" : ""}" data-act="from" aria-expanded="${fromOpen}"><span>${start ? `${escapeHtml(start.name)}에서 출발` : "출발할 곳 고르기"}</span>${DOWN}</button>${total ? `<span>총 ${formatDistance(total)}</span>` : ""}</div>${canOrder ? `<button class="m-blue" data-act="order">${inOrder ? "완료" : "순서 변경"}</button>` : ""}</div>`,
     fromOpen ? fromBox(start) : NONE,
     `<div class="m-stops">${state.stops.map((stop, index) => index < first ? "" : stopRow(stop, index, index - first + 1, meters[index], inOrder)).join("")}</div>`,
-    inOrder ? NONE : `<div class="m-pair"><button class="m-line-button" data-act="addPlace">장소 추가</button><button class="m-line-button" data-act="addFree">자유 일정 추가</button></div>`,
+    inOrder ? NONE : `<div class="m-pair"><button class="m-line-button" data-act="addFree">자유 일정 추가</button>${routeStops().length > 1 ? `<button class="m-line-button" data-act="map">${inKorea() ? "네이버" : "구글"} 지도로 보기</button>` : ""}</div>`,
     inOrder || state.days.length < 2 ? NONE : `<button class="m-line-button m-red" data-act="removeDay">${state.activeDay + 1}일차 삭제</button>`,
     foot(),
   ];
@@ -872,7 +872,6 @@ const actions = {
     }, `${index + 1}일차를 삭제했어요`);
     ask({ title: `${index + 1}일차를 삭제할까요?`, note: count ? `장소 ${count}곳은 모아 둔 곳에 남아요` : "", label: "삭제", danger: true, action });
   },
-  addPlace: () => actions.tab({ tab: "PLACES" }),
   addFree() {
     const action = (data) => {
       const name = data.get("name").trim();
