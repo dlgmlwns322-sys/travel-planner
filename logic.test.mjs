@@ -21,9 +21,9 @@ assert.deepEqual(mergeTrip(was, was, structuredClone(theirs)).stops, theirs.stop
 assert.deepEqual(mergeTrip([], mine, { stops: [], planner_data: {} }).stops, mine[0]);
 assert.deepEqual(mergeTrip(was, [[...was[0], row("가", 3)], {}], { stops: was[0], planner_data: {} }).stops.map((stop) => stop.name), ["가", "나", "다", "가", "가"]);
 
-const saved = { category: "우동", photoUri: "a", rating: 4, openingHours: { periods: [1] }, isReservable: true };
+const saved = { category: "우동", googleMapsURI: "a", rating: 4, openingHours: { periods: [1] }, isReservable: true };
 assert.deepEqual(withoutCopies({ ...saved, openingHours: { periods: [1] }, note: "", customEnd: null, dayIndex: 0, isReservable: false }, saved), { category: "우동", dayIndex: 0, isReservable: false });
-assert.deepEqual(withoutCopies({ category: "", photoUri: "a", rating: null }), { category: "", photoUri: "a" });
+assert.deepEqual(withoutCopies({ category: "", googleMapsURI: "a", rating: null }), { category: "", googleMapsURI: "a" });
 assert.equal(groupOf({ category: "우동", group: "쇼핑" }), "쇼핑");
 assert.deepEqual(["라멘", "카페", "온천", "상점가", "미분류", "", undefined, "숙소", "구로몬 시장"].map((category) => groupOf({ category })), ["맛집", "카페", "관광", "쇼핑", "기타", "기타", "기타", "기타", "쇼핑"]);
 assert.equal(kindOf("미분류"), "기타");

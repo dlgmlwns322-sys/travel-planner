@@ -18,6 +18,11 @@ function storageKey() {
   return `${STORAGE_KEY_PREFIX}:${activeTripId || "draft"}`;
 }
 
+const withoutPhotos = (text) => JSON.parse(text, (key, value) => key === "photoUri" ? undefined : value);
+for (const [key, text] of Object.entries(localStorage)) {
+  if (key.startsWith(STORAGE_KEY_PREFIX) && text.includes('"photoUri"')) localStorage.setItem(key, JSON.stringify(withoutPhotos(text)));
+}
+
 const LAST_TRIP_KEY = `${STORAGE_KEY_PREFIX}:last`;
 const opened = loadState();
 const resumed = !activeTripId && isBlank(opened) && localStorage.getItem(LAST_TRIP_KEY);
@@ -29,7 +34,6 @@ let mapsBoot = null;
 let cloudSaveFailed = false;
 let cloudStopsVersion = null;
 let localSaveTimer = 0;
-let photoSaveTimer = 0;
 let cloudSaveTimer;
 let realtimeRefreshTimer;
 let realtimeChannel;
@@ -47,7 +51,8 @@ let left = false;
 let supabase = null;
 const clientInstanceId = crypto.randomUUID();
 
-navigator.serviceWorker?.register("sw.js").catch(console.error);
+navigator.serviceWorker?.getRegistration().then((old) => old?.scope === new URL("./", location.href).href && old.unregister()).catch(console.error);
+window.caches?.delete("photos").catch(console.error);
 const uiReady = startUi();
 window.addEventListener("pagehide", keepBeforeLeaving);
 window.addEventListener("online", () => { if (cloudSaveFailed) saveToCloud(); });
@@ -295,7 +300,10 @@ async function leaveTrip() {
 }
 
 async function openSharedTrip(tripId) {
-  const loadTrip = (version) => supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
+  const loadTrip = async (version) => {
+    const { data, error } = await supabase.rpc("namba_load_trip", { p_trip_id: tripId, p_known_stops_version: version });
+    return { error, data: withoutPhotos(JSON.stringify(data ?? null)) };
+  };
   const request = ++changeCount;
   const { unsavedBase } = state;
   const unsaved = unsavedBase != null;
@@ -377,7 +385,6 @@ async function openSharedTrip(tripId) {
   }
   settleStopsVersion();
   fillMissingPlaces();
-  repairBrokenPhotos();
   paint();
   return true;
 }
@@ -488,7 +495,6 @@ function placeMeta(stop) {
     category: stop.category || "",
     group: stop.group,
     googleMapsURI: stop.googleMapsURI || "",
-    photoUri: stop.photoUri || "",
     rating: Number(stop.rating) || null,
     tabelogRating: Number(stop.tabelogRating) || null,
     isReservable: flag(stop.isReservable),
@@ -702,7 +708,6 @@ async function findNaverPlaces(query, anywhere) {
 }
 
 const DETAIL_FIELDS = ["formattedAddress", "location", "googleMapsURI", "photos", "rating", "isReservable", "paymentOptions", "regularOpeningHours"];
-const photoOf = (place) => place.photos?.[0]?.getURI?.({ maxWidth: 320, maxHeight: 220 }) || "";
 
 function placeDetails(place) {
   const bool = (value) => typeof value === "boolean" ? value : null;
@@ -711,7 +716,6 @@ function placeDetails(place) {
     address: place.formattedAddress || "",
     location: place.location ? { lat: place.location.lat(), lng: place.location.lng() } : null,
     googleMapsURI: place.googleMapsURI || "",
-    photoUri: photoOf(place),
     rating: Number(place.rating) || null,
     isReservable: bool(place.isReservable),
     acceptsCreditCards: bool(place.paymentOptions?.acceptsCreditCards),
@@ -777,9 +781,8 @@ async function fillDetails(savedPlace) {
     savedPlace.placeDetailsChecked = true;
     if (!place) return;
     const copies = state.days.flatMap((day) => day.stops).filter((stop) => isSamePlace(stop, savedPlace));
-    const { photoUri, rating, openingHours, ...rest } = placeDetails(place);
+    const { rating, openingHours, ...rest } = placeDetails(place);
     Object.assign(savedPlace, Object.fromEntries(Object.entries(rest).filter(([, value]) => value != null && value !== "")), { openingHours });
-    savedPlace.photoUri ||= photoUri;
     savedPlace.rating ||= rating;
     const { placeId, googleMapsURI, address, location } = savedPlace;
     copies.forEach((stop) => Object.assign(stop, { placeId, googleMapsURI, address, location: { ...location }, openingHours }));
@@ -788,37 +791,34 @@ async function fillDetails(savedPlace) {
   }
 }
 
-const brokenPhotoUris = new Set();
-const newPhotos = new Map();
-document.addEventListener("error", (event) => {
-  const uri = event.target instanceof HTMLImageElement ? event.target.getAttribute("src") || "" : "";
-  if (!uri.includes("places.googleapis.com")) return;
-  brokenPhotoUris.add(uri);
-  repairBrokenPhotos();
-}, true);
+const photos = new Map();
 
-async function repairBrokenPhotos() {
-  const broken = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)].filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri));
-  if (!broken().length || await window.caches?.match("photo-limit") || !await needMaps()) return;
-  await Promise.all([...new Set(broken().map((place) => place.placeId))].map(async (id) => {
-    if (!newPhotos.has(id)) newPhotos.set(id, findPhoto(id).catch(() => null));
-    const uri = await newPhotos.get(id);
-    const places = broken().filter((place) => place.placeId === id);
-    if (uri === null || brokenPhotoUris.has(uri) || !places.length) return;
-    places.forEach((place) => { place.photoUri = uri; });
-    photoSaveTimer ||= setTimeout(() => {
-      photoSaveTimer = 0;
-      saveState();
+function photoOf(place) {
+  const { placeId, source, placeDetailsChecked } = place;
+  if (!placeId || placeId.startsWith("naver:") || (source && !placeDetailsChecked)) return null;
+  if (!photos.has(placeId)) {
+    photos.set(placeId, null);
+    loadPhoto(place).then((photo) => {
+      photos.set(placeId, photo);
       paint();
-    }, 150);
-  }));
+    }).catch(console.error);
+  }
+  return photos.get(placeId);
 }
 
-async function findPhoto(id) {
-  const { Place } = await google.maps.importLibrary("places");
-  const place = new Place({ id });
-  await place.fetchFields({ fields: ["photos"] });
-  return photoOf(place);
+async function loadPhoto({ placeId, source }) {
+  if (!await needMaps()) return null;
+  let found = source;
+  if (!found) {
+    const { Place } = await google.maps.importLibrary("places");
+    found = new Place({ id: placeId });
+    await found.fetchFields({ fields: ["photos"] });
+  }
+  const photo = found.photos?.[0];
+  if (!photo) return null;
+  const answer = await fetch(`${photo.getURI({ maxWidth: 320, maxHeight: 220 })}&skipHttpRedirect=true`);
+  if (!answer.ok) throw new Error(`SITE 사진을 못 받음 ${answer.status}`);
+  return { src: (await answer.json()).photoUri, authors: photo.authorAttributions || [] };
 }
 
 function legOrigin(stops, index) {
@@ -893,7 +893,7 @@ function straightDistance(a, b) { const x = (a.lat - b.lat) * 111000; const y = 
 function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 
 export {
-  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, tripReady,
+  state, activeTripId, supabase, cloudReady, cloudSaveFailed, photoOf, tripReady,
   saveAndPaint, saveToCloud, switchDay, needMaps, setCategory, bootSupabase, shareTrip, listTrips, openTrip, handOver, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip,
   inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, fillMissingPlaces,
   legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,

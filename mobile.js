@@ -1,5 +1,5 @@
 import {
-  state, activeTripId, supabase, cloudReady, cloudSaveFailed, brokenPhotoUris, saveToCloud, switchDay, saveAndPaint, bootSupabase,
+  state, activeTripId, supabase, cloudReady, cloudSaveFailed, photoOf, saveToCloud, switchDay, saveAndPaint, bootSupabase,
   shareTrip, listTrips, openTrip, handOver, tripIdOf, joinTrip, createTrip, countTripMembers, leaveTrip, needMaps, inKorea, findNaverPlaces, findPlaces, findDestinations, destinationOf, tripCenter, DETAIL_FIELDS, placeDetails, inferCategory, setCategory,
   fillMissingPlaces, legOrigin, legDestination, moveInsertionBounds, normalizeSelectedHotel,
   getHotelStop, placeKey, isSamePlace, googlePlaceUrl, formatDistance, straightDistance, escapeHtml, tripReady,
@@ -243,12 +243,11 @@ const findStop = ({ index, key }) => [state.stops[index], ...state.stops].find((
 const startOf = (day) => day.stops[0]?.isFixed || day.stops[0]?.isHotel ? day.stops[0] : null;
 const hotelStop = (hotel) => ({ ...normalizeSelectedHotel(hotel), isHotel: true, isFixed: true, fixedRole: "hotel" });
 
-function photo(place, soon = false) {
+function photo(place, soon = false, own = "") {
   const hotel = place.category === "숙소" || place.isHotel || place.isHotelReturn;
   const airport = !hotel && isAirport(place);
   const icon = hotel ? "숙소" : place.isCustom ? "시간" : groupOf(place);
-  const own = place.photoUri || (hotel && savedPlace(placeKey(place))?.photoUri);
-  const uri = airport ? "img/airport.jpg" : own && !brokenPhotoUris.has(own) ? own : hotel ? "img/hotel.jpg" : "";
+  const uri = airport ? "img/airport.jpg" : own || (hotel ? "img/hotel.jpg" : "");
   return uri
     ? `<span class="m-photo"><img src="${escapeHtml(uri)}" alt="" loading="${soon ? "eager" : "lazy"}" decoding="async" data-icon="${icon}" /></span>`
     : `<span class="m-photo">${svg(icon)}</span>`;
@@ -469,6 +468,12 @@ function stopBox(stop, index) {
   return `${buttons}<div class="m-panel m-candidates"><h3>후보 리스트</h3>${candidates}${candidates && "<hr />"}<button class="m-more" data-act="addCandidate">${svg("더하기")}후보 추가</button></div>`;
 }
 
+function hero(place) {
+  const own = isAirport(place) ? null : photoOf(place);
+  const authors = own?.authors.map(({ displayName, uri }) => `, <a href="${escapeHtml(uri)}" target="_blank" rel="noopener">${escapeHtml(displayName)}</a>`).join("");
+  return `<div class="m-hero">${photo(place, true, own?.src)}${own ? `<p class="m-by">Google Maps${authors}</p>` : ""}</div>`;
+}
+
 function detailView(view) {
   const saved = savedPlace(view.key);
   const place = saved || view.place;
@@ -477,7 +482,7 @@ function detailView(view) {
   const meters = metersTo(place);
   const tags = [typeof place.isReservable === "boolean" && (place.isReservable ? "예약 가능" : "예약 안 받음"), card !== null && (card ? CARDS.YES : CARDS.NO)].filter(Boolean);
   const bar = view.from === "PLAN" ? "" : view.from === "SEARCH" && !saved ? `<button class="m-main" data-act="addDetail">추가</button>` : dayBar(0);
-  return `${backBar("", saved && view.from !== "PLAN" ? `<button class="m-red" data-act="removePlace">삭제</button>` : "")}<div class="m-hero">${photo(place)}</div><h2>${escapeHtml(place.name)}</h2>
+  return `${backBar("", saved && view.from !== "PLAN" ? `<button class="m-red" data-act="removePlace">삭제</button>` : "")}${hero(place)}<h2>${escapeHtml(place.name)}</h2>
     <div class="m-meta">${star(place.rating)}${star(place.tabelogRating, "m-tabelog")}${saved ? kindButton(place) : `<span>${escapeHtml(kindOf(place.category))}</span>`}</div><hr />
     <p class="m-fact">${svg("기타")}<span>${meters ? `숙소에서 <b>${formatDistance(meters)}</b>` : "주소"}</span></p>
     <p class="m-address">${escapeHtml(place.address)} <a class="m-blue" href="${escapeHtml(googlePlaceUrl(place))}" target="_blank" rel="noopener">지도</a></p>
