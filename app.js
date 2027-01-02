@@ -47,6 +47,7 @@ let left = false;
 let supabase = null;
 const clientInstanceId = crypto.randomUUID();
 
+navigator.serviceWorker?.register("sw.js").catch(console.error);
 const uiReady = startUi();
 window.addEventListener("pagehide", keepBeforeLeaving);
 window.addEventListener("online", () => { if (cloudSaveFailed) saveToCloud(); });
@@ -798,7 +799,7 @@ document.addEventListener("error", (event) => {
 
 async function repairBrokenPhotos() {
   const broken = () => [...state.wishlist, ...state.days.flatMap((day) => day.stops)].filter((place) => place.placeId && brokenPhotoUris.has(place.photoUri));
-  if (!broken().length || !await needMaps()) return;
+  if (!broken().length || await window.caches?.match("photo-limit") || !await needMaps()) return;
   await Promise.all([...new Set(broken().map((place) => place.placeId))].map(async (id) => {
     if (!newPhotos.has(id)) newPhotos.set(id, findPhoto(id).catch(() => null));
     const uri = await newPhotos.get(id);
